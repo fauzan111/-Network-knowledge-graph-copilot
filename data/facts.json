@@ -1,0 +1,2892 @@
+{
+  "business_services": [
+    {
+      "dst": "web1",
+      "id": "hq-web-http",
+      "name": "HQ web access (HTTP)",
+      "ports": "tcp/80",
+      "src": "hq-pc"
+    },
+    {
+      "dst": "web1",
+      "id": "hq-web-https",
+      "name": "HQ web access (HTTPS)",
+      "ports": "tcp/443",
+      "src": "hq-pc"
+    },
+    {
+      "dst": "db1",
+      "id": "mgmt-ssh-db1",
+      "name": "Management SSH to database",
+      "ports": "tcp/22",
+      "src": "mgmt-pc"
+    },
+    {
+      "dst": "web1",
+      "id": "mgmt-ssh-web1",
+      "name": "Management SSH to web server",
+      "ports": "tcp/22",
+      "src": "mgmt-pc"
+    },
+    {
+      "dst": "db1",
+      "id": "web-db",
+      "name": "Web tier to database (PostgreSQL)",
+      "ports": "tcp/5432",
+      "src": "web1"
+    }
+  ],
+  "firewall_rules": [
+    {
+      "action": "ACCEPT",
+      "dport": null,
+      "dst": "0.0.0.0/0",
+      "host": "db1",
+      "index": 0,
+      "line": "-A INPUT -s 10.1.99.0/24 -p icmp -j ACCEPT",
+      "proto": "icmp",
+      "sport": null,
+      "src": "10.1.99.0/24"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": 22,
+      "dst": "0.0.0.0/0",
+      "host": "db1",
+      "index": 1,
+      "line": "-A INPUT -s 10.1.99.0/24 -p tcp --dport 22 -j ACCEPT",
+      "proto": "tcp",
+      "sport": null,
+      "src": "10.1.99.0/24"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": 5432,
+      "dst": "0.0.0.0/0",
+      "host": "db1",
+      "index": 2,
+      "line": "-A INPUT -s 10.3.10.0/24 -p tcp --dport 5432 -j ACCEPT",
+      "proto": "tcp",
+      "sport": null,
+      "src": "10.3.10.0/24"
+    },
+    {
+      "action": "DROP",
+      "dport": null,
+      "dst": "0.0.0.0/0",
+      "host": "db1",
+      "index": 3,
+      "line": "policy INPUT DROP",
+      "proto": "any",
+      "sport": null,
+      "src": "0.0.0.0/0"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": null,
+      "dst": "0.0.0.0/0",
+      "host": "web1",
+      "index": 0,
+      "line": "-A INPUT -s 10.1.99.0/24 -p icmp -j ACCEPT",
+      "proto": "icmp",
+      "sport": null,
+      "src": "10.1.99.0/24"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": 22,
+      "dst": "0.0.0.0/0",
+      "host": "web1",
+      "index": 1,
+      "line": "-A INPUT -s 10.1.99.0/24 -p tcp --dport 22 -j ACCEPT",
+      "proto": "tcp",
+      "sport": null,
+      "src": "10.1.99.0/24"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": 80,
+      "dst": "0.0.0.0/0",
+      "host": "web1",
+      "index": 2,
+      "line": "-A INPUT -s 10.1.10.0/24 -p tcp --dport 80 -j ACCEPT",
+      "proto": "tcp",
+      "sport": null,
+      "src": "10.1.10.0/24"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": 443,
+      "dst": "0.0.0.0/0",
+      "host": "web1",
+      "index": 3,
+      "line": "-A INPUT -s 10.1.10.0/24 -p tcp --dport 443 -j ACCEPT",
+      "proto": "tcp",
+      "sport": null,
+      "src": "10.1.10.0/24"
+    },
+    {
+      "action": "ACCEPT",
+      "dport": null,
+      "dst": "0.0.0.0/0",
+      "host": "web1",
+      "index": 4,
+      "line": "-A INPUT -s 10.3.20.0/24 -p tcp --sport 5432 -j ACCEPT",
+      "proto": "tcp",
+      "sport": 5432,
+      "src": "10.3.20.0/24"
+    },
+    {
+      "action": "DROP",
+      "dport": null,
+      "dst": "0.0.0.0/0",
+      "host": "web1",
+      "index": 5,
+      "line": "policy INPUT DROP",
+      "proto": "any",
+      "sport": null,
+      "src": "0.0.0.0/0"
+    }
+  ],
+  "hosts": [
+    {
+      "address": "10.2.10.10/24",
+      "firewall": false,
+      "gateway": "10.2.10.1",
+      "name": "branch-pc",
+      "router": "branch",
+      "services": [],
+      "zone": "branch-users"
+    },
+    {
+      "address": "10.3.20.10/24",
+      "firewall": true,
+      "gateway": "10.3.20.1",
+      "name": "db1",
+      "router": "dc",
+      "services": [
+        {
+          "port": 22,
+          "proto": "tcp"
+        },
+        {
+          "port": 5432,
+          "proto": "tcp"
+        }
+      ],
+      "zone": "db"
+    },
+    {
+      "address": "10.4.10.10/24",
+      "firewall": false,
+      "gateway": "10.4.10.1",
+      "name": "guest-pc",
+      "router": "guest",
+      "services": [],
+      "zone": "guest-wifi"
+    },
+    {
+      "address": "10.1.10.10/24",
+      "firewall": false,
+      "gateway": "10.1.10.1",
+      "name": "hq-pc",
+      "router": "hq",
+      "services": [],
+      "zone": "hq-users"
+    },
+    {
+      "address": "10.1.99.10/24",
+      "firewall": false,
+      "gateway": "10.1.99.1",
+      "name": "mgmt-pc",
+      "router": "hq",
+      "services": [],
+      "zone": "mgmt"
+    },
+    {
+      "address": "10.3.10.10/24",
+      "firewall": true,
+      "gateway": "10.3.10.1",
+      "name": "web1",
+      "router": "dc",
+      "services": [
+        {
+          "port": 22,
+          "proto": "tcp"
+        },
+        {
+          "port": 80,
+          "proto": "tcp"
+        },
+        {
+          "port": 443,
+          "proto": "tcp"
+        }
+      ],
+      "zone": "web"
+    }
+  ],
+  "interfaces": [
+    {
+      "address": "10.255.0.7/31",
+      "device": "branch",
+      "kind": "p2p",
+      "name": "eth1",
+      "network": "10.255.0.6/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core1",
+      "peer_interface": "eth3",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.9/31",
+      "device": "branch",
+      "kind": "p2p",
+      "name": "eth2",
+      "network": "10.255.0.8/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core2",
+      "peer_interface": "eth3",
+      "zone": null
+    },
+    {
+      "address": "10.2.10.1/24",
+      "device": "branch",
+      "kind": "lan",
+      "name": "eth3",
+      "network": "10.2.10.0/24",
+      "ospf_cost": 10,
+      "ospf_passive": true,
+      "peer_device": "branch-pc",
+      "peer_interface": "eth1",
+      "zone": "branch-users"
+    },
+    {
+      "address": "10.0.0.12/32",
+      "device": "branch",
+      "kind": "loopback",
+      "name": "lo",
+      "network": "10.0.0.12/32",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": null,
+      "peer_interface": null,
+      "zone": null
+    },
+    {
+      "address": "10.2.10.10/24",
+      "device": "branch-pc",
+      "kind": "host",
+      "name": "eth1",
+      "network": "10.2.10.0/24",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": "branch",
+      "peer_interface": "eth3",
+      "zone": "branch-users"
+    },
+    {
+      "address": "10.255.0.0/31",
+      "device": "core1",
+      "kind": "p2p",
+      "name": "eth1",
+      "network": "10.255.0.0/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core2",
+      "peer_interface": "eth1",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.2/31",
+      "device": "core1",
+      "kind": "p2p",
+      "name": "eth2",
+      "network": "10.255.0.2/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "hq",
+      "peer_interface": "eth1",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.6/31",
+      "device": "core1",
+      "kind": "p2p",
+      "name": "eth3",
+      "network": "10.255.0.6/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "branch",
+      "peer_interface": "eth1",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.10/31",
+      "device": "core1",
+      "kind": "p2p",
+      "name": "eth4",
+      "network": "10.255.0.10/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "dc",
+      "peer_interface": "eth1",
+      "zone": null
+    },
+    {
+      "address": "10.0.0.1/32",
+      "device": "core1",
+      "kind": "loopback",
+      "name": "lo",
+      "network": "10.0.0.1/32",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": null,
+      "peer_interface": null,
+      "zone": null
+    },
+    {
+      "address": "10.255.0.1/31",
+      "device": "core2",
+      "kind": "p2p",
+      "name": "eth1",
+      "network": "10.255.0.0/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core1",
+      "peer_interface": "eth1",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.4/31",
+      "device": "core2",
+      "kind": "p2p",
+      "name": "eth2",
+      "network": "10.255.0.4/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "hq",
+      "peer_interface": "eth2",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.8/31",
+      "device": "core2",
+      "kind": "p2p",
+      "name": "eth3",
+      "network": "10.255.0.8/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "branch",
+      "peer_interface": "eth2",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.12/31",
+      "device": "core2",
+      "kind": "p2p",
+      "name": "eth4",
+      "network": "10.255.0.12/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "dc",
+      "peer_interface": "eth2",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.14/31",
+      "device": "core2",
+      "kind": "p2p",
+      "name": "eth5",
+      "network": "10.255.0.14/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "guest",
+      "peer_interface": "eth1",
+      "zone": null
+    },
+    {
+      "address": "10.0.0.2/32",
+      "device": "core2",
+      "kind": "loopback",
+      "name": "lo",
+      "network": "10.0.0.2/32",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": null,
+      "peer_interface": null,
+      "zone": null
+    },
+    {
+      "address": "10.3.20.10/24",
+      "device": "db1",
+      "kind": "host",
+      "name": "eth1",
+      "network": "10.3.20.0/24",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": "dc",
+      "peer_interface": "eth4",
+      "zone": "db"
+    },
+    {
+      "address": "10.255.0.11/31",
+      "device": "dc",
+      "kind": "p2p",
+      "name": "eth1",
+      "network": "10.255.0.10/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core1",
+      "peer_interface": "eth4",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.13/31",
+      "device": "dc",
+      "kind": "p2p",
+      "name": "eth2",
+      "network": "10.255.0.12/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core2",
+      "peer_interface": "eth4",
+      "zone": null
+    },
+    {
+      "address": "10.3.10.1/24",
+      "device": "dc",
+      "kind": "lan",
+      "name": "eth3",
+      "network": "10.3.10.0/24",
+      "ospf_cost": 10,
+      "ospf_passive": true,
+      "peer_device": "web1",
+      "peer_interface": "eth1",
+      "zone": "web"
+    },
+    {
+      "address": "10.3.20.1/24",
+      "device": "dc",
+      "kind": "lan",
+      "name": "eth4",
+      "network": "10.3.20.0/24",
+      "ospf_cost": 10,
+      "ospf_passive": true,
+      "peer_device": "db1",
+      "peer_interface": "eth1",
+      "zone": "db"
+    },
+    {
+      "address": "10.0.0.13/32",
+      "device": "dc",
+      "kind": "loopback",
+      "name": "lo",
+      "network": "10.0.0.13/32",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": null,
+      "peer_interface": null,
+      "zone": null
+    },
+    {
+      "address": "10.255.0.15/31",
+      "device": "guest",
+      "kind": "p2p",
+      "name": "eth1",
+      "network": "10.255.0.14/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core2",
+      "peer_interface": "eth5",
+      "zone": null
+    },
+    {
+      "address": "10.4.10.1/24",
+      "device": "guest",
+      "kind": "lan",
+      "name": "eth2",
+      "network": "10.4.10.0/24",
+      "ospf_cost": 10,
+      "ospf_passive": true,
+      "peer_device": "guest-pc",
+      "peer_interface": "eth1",
+      "zone": "guest-wifi"
+    },
+    {
+      "address": "10.0.0.14/32",
+      "device": "guest",
+      "kind": "loopback",
+      "name": "lo",
+      "network": "10.0.0.14/32",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": null,
+      "peer_interface": null,
+      "zone": null
+    },
+    {
+      "address": "10.4.10.10/24",
+      "device": "guest-pc",
+      "kind": "host",
+      "name": "eth1",
+      "network": "10.4.10.0/24",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": "guest",
+      "peer_interface": "eth2",
+      "zone": "guest-wifi"
+    },
+    {
+      "address": "10.255.0.3/31",
+      "device": "hq",
+      "kind": "p2p",
+      "name": "eth1",
+      "network": "10.255.0.2/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core1",
+      "peer_interface": "eth2",
+      "zone": null
+    },
+    {
+      "address": "10.255.0.5/31",
+      "device": "hq",
+      "kind": "p2p",
+      "name": "eth2",
+      "network": "10.255.0.4/31",
+      "ospf_cost": 10,
+      "ospf_passive": false,
+      "peer_device": "core2",
+      "peer_interface": "eth2",
+      "zone": null
+    },
+    {
+      "address": "10.1.10.1/24",
+      "device": "hq",
+      "kind": "lan",
+      "name": "eth3",
+      "network": "10.1.10.0/24",
+      "ospf_cost": 10,
+      "ospf_passive": true,
+      "peer_device": "hq-pc",
+      "peer_interface": "eth1",
+      "zone": "hq-users"
+    },
+    {
+      "address": "10.1.99.1/24",
+      "device": "hq",
+      "kind": "lan",
+      "name": "eth4",
+      "network": "10.1.99.0/24",
+      "ospf_cost": 10,
+      "ospf_passive": true,
+      "peer_device": "mgmt-pc",
+      "peer_interface": "eth1",
+      "zone": "mgmt"
+    },
+    {
+      "address": "10.0.0.11/32",
+      "device": "hq",
+      "kind": "loopback",
+      "name": "lo",
+      "network": "10.0.0.11/32",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": null,
+      "peer_interface": null,
+      "zone": null
+    },
+    {
+      "address": "10.1.10.10/24",
+      "device": "hq-pc",
+      "kind": "host",
+      "name": "eth1",
+      "network": "10.1.10.0/24",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": "hq",
+      "peer_interface": "eth3",
+      "zone": "hq-users"
+    },
+    {
+      "address": "10.1.99.10/24",
+      "device": "mgmt-pc",
+      "kind": "host",
+      "name": "eth1",
+      "network": "10.1.99.0/24",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": "hq",
+      "peer_interface": "eth4",
+      "zone": "mgmt"
+    },
+    {
+      "address": "10.3.10.10/24",
+      "device": "web1",
+      "kind": "host",
+      "name": "eth1",
+      "network": "10.3.10.0/24",
+      "ospf_cost": null,
+      "ospf_passive": false,
+      "peer_device": "dc",
+      "peer_interface": "eth3",
+      "zone": "web"
+    }
+  ],
+  "links": [
+    {
+      "a_device": "branch",
+      "a_interface": "eth3",
+      "b_device": "branch-pc",
+      "b_interface": "eth1",
+      "network": "10.2.10.0/24"
+    },
+    {
+      "a_device": "core1",
+      "a_interface": "eth1",
+      "b_device": "core2",
+      "b_interface": "eth1",
+      "network": "10.255.0.0/31"
+    },
+    {
+      "a_device": "core1",
+      "a_interface": "eth2",
+      "b_device": "hq",
+      "b_interface": "eth1",
+      "network": "10.255.0.2/31"
+    },
+    {
+      "a_device": "core1",
+      "a_interface": "eth3",
+      "b_device": "branch",
+      "b_interface": "eth1",
+      "network": "10.255.0.6/31"
+    },
+    {
+      "a_device": "core1",
+      "a_interface": "eth4",
+      "b_device": "dc",
+      "b_interface": "eth1",
+      "network": "10.255.0.10/31"
+    },
+    {
+      "a_device": "core2",
+      "a_interface": "eth2",
+      "b_device": "hq",
+      "b_interface": "eth2",
+      "network": "10.255.0.4/31"
+    },
+    {
+      "a_device": "core2",
+      "a_interface": "eth3",
+      "b_device": "branch",
+      "b_interface": "eth2",
+      "network": "10.255.0.8/31"
+    },
+    {
+      "a_device": "core2",
+      "a_interface": "eth4",
+      "b_device": "dc",
+      "b_interface": "eth2",
+      "network": "10.255.0.12/31"
+    },
+    {
+      "a_device": "core2",
+      "a_interface": "eth5",
+      "b_device": "guest",
+      "b_interface": "eth1",
+      "network": "10.255.0.14/31"
+    },
+    {
+      "a_device": "dc",
+      "a_interface": "eth3",
+      "b_device": "web1",
+      "b_interface": "eth1",
+      "network": "10.3.10.0/24"
+    },
+    {
+      "a_device": "dc",
+      "a_interface": "eth4",
+      "b_device": "db1",
+      "b_interface": "eth1",
+      "network": "10.3.20.0/24"
+    },
+    {
+      "a_device": "guest",
+      "a_interface": "eth2",
+      "b_device": "guest-pc",
+      "b_interface": "eth1",
+      "network": "10.4.10.0/24"
+    },
+    {
+      "a_device": "hq",
+      "a_interface": "eth3",
+      "b_device": "hq-pc",
+      "b_interface": "eth1",
+      "network": "10.1.10.0/24"
+    },
+    {
+      "a_device": "hq",
+      "a_interface": "eth4",
+      "b_device": "mgmt-pc",
+      "b_interface": "eth1",
+      "network": "10.1.99.0/24"
+    }
+  ],
+  "ospf_sessions": [
+    {
+      "interface": "eth1",
+      "peer_interface": "eth3",
+      "peer_router": "core1",
+      "router": "branch",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth2",
+      "peer_interface": "eth3",
+      "peer_router": "core2",
+      "router": "branch",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth1",
+      "peer_interface": "eth1",
+      "peer_router": "core2",
+      "router": "core1",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth2",
+      "peer_interface": "eth1",
+      "peer_router": "hq",
+      "router": "core1",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth3",
+      "peer_interface": "eth1",
+      "peer_router": "branch",
+      "router": "core1",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth4",
+      "peer_interface": "eth1",
+      "peer_router": "dc",
+      "router": "core1",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth1",
+      "peer_interface": "eth1",
+      "peer_router": "core1",
+      "router": "core2",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth2",
+      "peer_interface": "eth2",
+      "peer_router": "hq",
+      "router": "core2",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth3",
+      "peer_interface": "eth2",
+      "peer_router": "branch",
+      "router": "core2",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth4",
+      "peer_interface": "eth2",
+      "peer_router": "dc",
+      "router": "core2",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth5",
+      "peer_interface": "eth1",
+      "peer_router": "guest",
+      "router": "core2",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth1",
+      "peer_interface": "eth4",
+      "peer_router": "core1",
+      "router": "dc",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth2",
+      "peer_interface": "eth4",
+      "peer_router": "core2",
+      "router": "dc",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth1",
+      "peer_interface": "eth5",
+      "peer_router": "core2",
+      "router": "guest",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth1",
+      "peer_interface": "eth2",
+      "peer_router": "core1",
+      "router": "hq",
+      "status": "ESTABLISHED"
+    },
+    {
+      "interface": "eth2",
+      "peer_interface": "eth2",
+      "peer_router": "core2",
+      "router": "hq",
+      "status": "ESTABLISHED"
+    }
+  ],
+  "policies": [
+    {
+      "description": "Users never talk to the database directly; only the web tier does.",
+      "from": [
+        "branch-users"
+      ],
+      "id": "branch-no-database",
+      "kind": "deny",
+      "ports": "any",
+      "to": [
+        "db1"
+      ]
+    },
+    {
+      "description": "Guest Wi-Fi must never reach any server, on any port.",
+      "from": [
+        "guest-wifi"
+      ],
+      "id": "guest-isolated-from-datacenter",
+      "kind": "deny",
+      "ports": "any",
+      "to": [
+        "web1",
+        "db1"
+      ]
+    },
+    {
+      "description": "The database port is reachable from the web tier only.",
+      "from": [
+        "web"
+      ],
+      "id": "db-only-from-web",
+      "kind": "only",
+      "ports": "tcp/5432",
+      "to": [
+        "db1"
+      ]
+    },
+    {
+      "description": "Server SSH is reachable from the management network only.",
+      "from": [
+        "mgmt"
+      ],
+      "id": "ssh-only-from-mgmt",
+      "kind": "only",
+      "ports": "tcp/22",
+      "to": [
+        "web1",
+        "db1"
+      ]
+    },
+    {
+      "description": "HQ web access (HTTP) must keep working",
+      "from": [
+        "hq-pc"
+      ],
+      "id": "hq-web-http",
+      "kind": "require",
+      "ports": "tcp/80",
+      "to": [
+        "web1"
+      ]
+    },
+    {
+      "description": "HQ web access (HTTPS) must keep working",
+      "from": [
+        "hq-pc"
+      ],
+      "id": "hq-web-https",
+      "kind": "require",
+      "ports": "tcp/443",
+      "to": [
+        "web1"
+      ]
+    },
+    {
+      "description": "Management SSH to database must keep working",
+      "from": [
+        "mgmt-pc"
+      ],
+      "id": "mgmt-ssh-db1",
+      "kind": "require",
+      "ports": "tcp/22",
+      "to": [
+        "db1"
+      ]
+    },
+    {
+      "description": "Management SSH to web server must keep working",
+      "from": [
+        "mgmt-pc"
+      ],
+      "id": "mgmt-ssh-web1",
+      "kind": "require",
+      "ports": "tcp/22",
+      "to": [
+        "web1"
+      ]
+    },
+    {
+      "description": "Web tier to database (PostgreSQL) must keep working",
+      "from": [
+        "web1"
+      ],
+      "id": "web-db",
+      "kind": "require",
+      "ports": "tcp/5432",
+      "to": [
+        "db1"
+      ]
+    }
+  ],
+  "reachability": [
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "icmp",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/22",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/5432",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "guest-pc",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core2",
+        "guest",
+        "guest-pc"
+      ],
+      "service": "icmp",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "hq-pc",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "hq",
+        "hq-pc"
+      ],
+      "service": "icmp",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "mgmt-pc",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "hq",
+        "mgmt-pc"
+      ],
+      "service": "icmp",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "icmp",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/22",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/443",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "branch-pc",
+        "branch",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/80",
+      "src_host": "branch-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "branch-pc",
+      "path": [
+        "db1",
+        "dc",
+        "core1",
+        "branch",
+        "branch-pc"
+      ],
+      "service": "icmp",
+      "src_host": "db1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "guest-pc",
+      "path": [
+        "db1",
+        "dc",
+        "core2",
+        "guest",
+        "guest-pc"
+      ],
+      "service": "icmp",
+      "src_host": "db1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "hq-pc",
+      "path": [
+        "db1",
+        "dc",
+        "core1",
+        "hq",
+        "hq-pc"
+      ],
+      "service": "icmp",
+      "src_host": "db1"
+    },
+    {
+      "allowed": true,
+      "dst_host": "mgmt-pc",
+      "path": [
+        "db1",
+        "dc",
+        "core1",
+        "hq",
+        "mgmt-pc"
+      ],
+      "service": "icmp",
+      "src_host": "db1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "db1",
+        "dc",
+        "web1"
+      ],
+      "service": "icmp",
+      "src_host": "db1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "db1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/22",
+      "src_host": "db1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "db1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/443",
+      "src_host": "db1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "db1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/80",
+      "src_host": "db1"
+    },
+    {
+      "allowed": true,
+      "dst_host": "branch-pc",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "branch",
+        "branch-pc"
+      ],
+      "service": "icmp",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "db1"
+      ],
+      "service": "icmp",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/22",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/5432",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "hq-pc",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "hq",
+        "hq-pc"
+      ],
+      "service": "icmp",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "mgmt-pc",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "hq",
+        "mgmt-pc"
+      ],
+      "service": "icmp",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "web1"
+      ],
+      "service": "icmp",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/22",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/443",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "guest-pc",
+        "guest",
+        "core2",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/80",
+      "src_host": "guest-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "branch-pc",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "branch",
+        "branch-pc"
+      ],
+      "service": "icmp",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "icmp",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/22",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/5432",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "guest-pc",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core2",
+        "guest",
+        "guest-pc"
+      ],
+      "service": "icmp",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "mgmt-pc",
+      "path": [
+        "hq-pc",
+        "hq",
+        "mgmt-pc"
+      ],
+      "service": "icmp",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "icmp",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/22",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "web1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/443",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "web1",
+      "path": [
+        "hq-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/80",
+      "src_host": "hq-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "branch-pc",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "branch",
+        "branch-pc"
+      ],
+      "service": "icmp",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "db1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "icmp",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "db1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/22",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/5432",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "guest-pc",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core2",
+        "guest",
+        "guest-pc"
+      ],
+      "service": "icmp",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "hq-pc",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "hq-pc"
+      ],
+      "service": "icmp",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "web1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "icmp",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": true,
+      "dst_host": "web1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/22",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/443",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "web1",
+      "path": [
+        "mgmt-pc",
+        "hq",
+        "core1",
+        "dc",
+        "web1"
+      ],
+      "service": "tcp/80",
+      "src_host": "mgmt-pc"
+    },
+    {
+      "allowed": false,
+      "dst_host": "branch-pc",
+      "path": [
+        "web1",
+        "dc",
+        "core1",
+        "branch",
+        "branch-pc"
+      ],
+      "service": "icmp",
+      "src_host": "web1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "web1",
+        "dc",
+        "db1"
+      ],
+      "service": "icmp",
+      "src_host": "web1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "db1",
+      "path": [
+        "web1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/22",
+      "src_host": "web1"
+    },
+    {
+      "allowed": true,
+      "dst_host": "db1",
+      "path": [
+        "web1",
+        "dc",
+        "db1"
+      ],
+      "service": "tcp/5432",
+      "src_host": "web1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "guest-pc",
+      "path": [
+        "web1",
+        "dc",
+        "core2",
+        "guest",
+        "guest-pc"
+      ],
+      "service": "icmp",
+      "src_host": "web1"
+    },
+    {
+      "allowed": false,
+      "dst_host": "hq-pc",
+      "path": [
+        "web1",
+        "dc",
+        "core1",
+        "hq",
+        "hq-pc"
+      ],
+      "service": "icmp",
+      "src_host": "web1"
+    },
+    {
+      "allowed": true,
+      "dst_host": "mgmt-pc",
+      "path": [
+        "web1",
+        "dc",
+        "core1",
+        "hq",
+        "mgmt-pc"
+      ],
+      "service": "icmp",
+      "src_host": "web1"
+    }
+  ],
+  "routers": [
+    {
+      "loopback": "10.0.0.12/32",
+      "name": "branch",
+      "router_id": "10.0.0.12"
+    },
+    {
+      "loopback": "10.0.0.1/32",
+      "name": "core1",
+      "router_id": "10.0.0.1"
+    },
+    {
+      "loopback": "10.0.0.2/32",
+      "name": "core2",
+      "router_id": "10.0.0.2"
+    },
+    {
+      "loopback": "10.0.0.13/32",
+      "name": "dc",
+      "router_id": "10.0.0.13"
+    },
+    {
+      "loopback": "10.0.0.14/32",
+      "name": "guest",
+      "router_id": "10.0.0.14"
+    },
+    {
+      "loopback": "10.0.0.11/32",
+      "name": "hq",
+      "router_id": "10.0.0.11"
+    }
+  ],
+  "routes": [
+    {
+      "metric": 10,
+      "network": "10.0.0.1/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.2/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 0,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "lo",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.14/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 0,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 30,
+      "network": "10.4.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "branch"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.6",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.14/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.8",
+      "protocol": "ospf",
+      "router": "branch"
+    },
+    {
+      "metric": 0,
+      "network": "10.0.0.1/32",
+      "next_hop_interface": "lo",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core1"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.2/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.3",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": "10.255.0.7",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.11",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.14/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.3",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.3",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": "10.255.0.7",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.11",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.11",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 30,
+      "network": "10.4.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core1"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.3",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": "10.255.0.7",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.11",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.14/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.1",
+      "protocol": "ospf",
+      "router": "core1"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.1/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.0",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 0,
+      "network": "10.0.0.2/32",
+      "next_hop_interface": "lo",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core2"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.5",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": "10.255.0.9",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.13",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.14/32",
+      "next_hop_interface": "eth5",
+      "next_hop_ip": "10.255.0.15",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.5",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.5",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": "10.255.0.9",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.13",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.13",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.4.10.0/24",
+      "next_hop_interface": "eth5",
+      "next_hop_ip": "10.255.0.15",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.0",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.5",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.0",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": "10.255.0.9",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.0",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": "10.255.0.13",
+      "protocol": "ospf",
+      "router": "core2"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core2"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.14/31",
+      "next_hop_interface": "eth5",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "core2"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.1/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.2/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 0,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "lo",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.14/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 0,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "dc"
+    },
+    {
+      "metric": 0,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "dc"
+    },
+    {
+      "metric": 30,
+      "network": "10.4.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.10",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "dc"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.14/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.12",
+      "protocol": "ospf",
+      "router": "dc"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.1/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.2/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 0,
+      "network": "10.0.0.14/32",
+      "next_hop_interface": "lo",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 0,
+      "network": "10.4.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 30,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.14",
+      "protocol": "ospf",
+      "router": "guest"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.14/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "guest"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.1/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 10,
+      "network": "10.0.0.2/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 0,
+      "network": "10.0.0.11/32",
+      "next_hop_interface": "lo",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.12/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.13/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.0.0.14/32",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 0,
+      "network": "10.1.10.0/24",
+      "next_hop_interface": "eth3",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "hq"
+    },
+    {
+      "metric": 0,
+      "network": "10.1.99.0/24",
+      "next_hop_interface": "eth4",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.2.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.3.20.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 30,
+      "network": "10.4.10.0/24",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.0/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.2/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "hq"
+    },
+    {
+      "metric": 0,
+      "network": "10.255.0.4/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": null,
+      "protocol": "connected",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.6/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.8/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.10/31",
+      "next_hop_interface": "eth1",
+      "next_hop_ip": "10.255.0.2",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.12/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    },
+    {
+      "metric": 20,
+      "network": "10.255.0.14/31",
+      "next_hop_interface": "eth2",
+      "next_hop_ip": "10.255.0.4",
+      "protocol": "ospf",
+      "router": "hq"
+    }
+  ],
+  "zones": [
+    {
+      "cidr": "10.2.10.0/24",
+      "name": "branch-users"
+    },
+    {
+      "cidr": "10.3.0.0/16",
+      "name": "datacenter"
+    },
+    {
+      "cidr": "10.3.20.0/24",
+      "name": "db"
+    },
+    {
+      "cidr": "10.4.10.0/24",
+      "name": "guest-wifi"
+    },
+    {
+      "cidr": "10.1.10.0/24",
+      "name": "hq-users"
+    },
+    {
+      "cidr": "10.0.0.0/8",
+      "name": "internal"
+    },
+    {
+      "cidr": "10.1.99.0/24",
+      "name": "mgmt"
+    },
+    {
+      "cidr": "10.3.10.0/24",
+      "name": "web"
+    }
+  ]
+}

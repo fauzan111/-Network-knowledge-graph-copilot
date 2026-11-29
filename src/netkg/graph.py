@@ -1,0 +1,262 @@
+"""Load ``facts.json`` into Neo4j following the contract-2 graph schema.
+
+The graph is derived data: it can always be rebuilt from the facts, so ``load_graph`` wipes and
+rebuilds by default instead of attempting incremental updates.  All writes are parameterized
+``UNWIND`` batches (no string-built Cypher), constraints are created first so every ``MERGE``
+is index-backed.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from neo4j import Driver, GraphDatabase
+from neo4j.exceptions import DriverError, Neo4jError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FACTS_PATH = REPO_ROOT / "data" / "facts.json"
+
+# label -> unique property.  Doc is created by the RAG module; Alarm by alarm ingestion.
+CONSTRAINTS: dict[str, str] = {
+    "Router": "name", "Host": "name", "Interface": "id", "Subnet": "cidr", "Zone": "name",
+    "Service": "id", "FirewallRule": "id", "Policy": "id", "BusinessService": "name",
+    "Flow": "id", "Alarm": "id",
+}
+
+# Verified against the loaded graph by tests/test_graph.py; each also appears in SCHEMA_TEXT.
+EXAMPLE_QUERIES: list[tuple[str, str]] = [
+    ("Who can reach db1 on tcp/5432?",
+     ("MATCH (f:Flow {service: 'tcp/5432', allowed: true})-[:DST]->(:Host {name: 'db1'}) "
+     "MATCH (f)-[:SRC]->(s:Host) RETURN s.name AS host ORDER BY host")),
+    ("Which allowed flows traverse core2 (what is exposed if core2 fails)?",
+     "MATCH (f:Flow {allowed: true})-[:VIA]->(:Router {name: 'core2'}) RETURN f.id AS flow ORDER BY flow"),
+    ("Which routers are OSPF neighbours of core1?",
+     ("MATCH (:Router {name: 'core1'})-[:OSPF_ADJ {status: 'ESTABLISHED'}]->(n:Router) "
+     "RETURN n.name AS router ORDER BY router")),
+    ("Which firewall rules protect web1, in order?",
+     ("MATCH (:Host {name: 'web1'})-[:PROTECTED_BY]->(r:FirewallRule) "
+     "RETURN r.index AS idx, r.action AS action, r.src AS src, r.proto AS proto, r.dport AS dport "
+     "ORDER BY idx")),
+    ("Which policies constrain db1?",
+     "MATCH (p:Policy)-[:CONSTRAINS]->(:Host {name: 'db1'}) RETURN p.id AS id, p.kind AS kind ORDER BY id"),
+    ("Which hosts sit in the datacenter zone, and which business services depend on them?",
+     ("MATCH (h:Host)-[:HAS_INTERFACE]->(:Interface)-[:IN_SUBNET]->(:Subnet)-[:PART_OF]->(:Zone {name: 'datacenter'}) "
+     "OPTIONAL MATCH (b:BusinessService)-[:TO]->(h) "
+     "RETURN h.name AS host, collect(b.name) AS services ORDER BY host")),
+]
+
+SCHEMA_TEXT = """\
+Graph schema (Neo4j, Cypher). Names are unique per label.
+
+Nodes
+  (:Router {name, loopback, router_id})
+  (:Host {name, address, gateway, zone, firewall})
+  (:Interface {id: "device:if", name, device, address, kind: p2p|lan|loopback|host, zone, ospf_cost, ospf_passive})
+  (:Subnet {cidr})  (:Zone {name, cidr})  (:Service {id: "host:proto/port", proto, port})
+  (:FirewallRule {id: "host#index", host, index, action: ACCEPT|DROP, src, dst, proto, dport, sport, line})
+      the last rule of a host is its chain policy (src 0.0.0.0/0); rules are evaluated by ascending index
+  (:Policy {id, kind: deny|only|require, description, ports})
+  (:BusinessService {id, name, ports})
+  (:Flow {id: "<src> -> <dst> <service>", src, dst, service: "tcp/443"|"icmp", allowed})
+      allowed = request and reply both accepted by Batfish; a Flow exists for every host pair and service
+  (:Alarm {id, type, severity, ts})
+
+Relationships
+  (Router|Host)-[:HAS_INTERFACE]->(Interface)
+  (Interface)-[:CONNECTED_TO]->(Interface)     one per physical link; match it undirected
+  (Interface)-[:IN_SUBNET]->(Subnet)-[:PART_OF]->(Zone)     a subnet is PART_OF every zone containing it
+  (Host)-[:RUNS]->(Service)
+  (Host)-[:PROTECTED_BY]->(FirewallRule)
+  (Router)-[:OSPF_ADJ {status, interface, peer_interface}]->(Router)     both directions exist
+  (Router)-[:ROUTE {network, protocol, metric, next_hop_ip, interface}]->(Router|Subnet)
+      next-hop router, or the connected subnet for connected routes
+  (Policy)-[:CONSTRAINS {role: from|to}]->(Zone|Host)
+  (BusinessService)-[:FROM]->(Host), (BusinessService)-[:TO]->(Host)
+  (Flow)-[:SRC]->(Host), (Flow)-[:DST]->(Host), (Flow)-[:VIA {hop}]->(Router)
+      VIA lists the routers on the forward path; hop is the position in the full path (the source host is 0)
+  (Alarm)-[:ON]->(Router|Interface|Host)
+
+Example questions and Cypher
+""" + "\n".join(f"  // {q}\n  {c}\n" for q, c in EXAMPLE_QUERIES)
+
+
+def get_driver() -> Driver:
+    """Driver from the git-ignored .env (explicit path so it works from any cwd)."""
+    load_dotenv(REPO_ROOT / ".env")
+    return GraphDatabase.driver(
+        os.environ.get("NEO4J_URI", "bolt://localhost:7687"),
+        auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]),
+    )
+
+
+def neo4j_available() -> bool:
+    """True if the configured Neo4j accepts connections (lets tests skip instead of fail)."""
+    try:
+        with get_driver() as d:
+            d.verify_connectivity()
+        return True
+    except (Neo4jError, DriverError, OSError, KeyError):
+        return False
+
+
+def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
+    return json.loads(path.read_text())
+
+
+def _run(driver: Driver, cypher: str, **params: Any) -> None:
+    driver.execute_query(cypher, parameters_=params)
+
+
+def create_constraints(driver: Driver) -> None:
+    for label, prop in CONSTRAINTS.items():
+        _run(driver, f"CREATE CONSTRAINT {label.lower()}_{prop} IF NOT EXISTS "
+                     f"FOR (n:{label}) REQUIRE n.{prop} IS UNIQUE")
+
+
+def wipe_graph(driver: Driver) -> None:
+    """Delete everything except Doc nodes, which belong to the text-RAG index and are expensive to
+    re-embed; they do not depend on the facts graph."""
+    _run(driver, "MATCH (n) WHERE NOT n:Doc DETACH DELETE n")
+
+
+def _clean(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in d.items() if v is not None}
+
+
+def load_graph(facts: dict[str, Any], driver: Driver, wipe: bool = True) -> None:
+    """Build the graph from facts, first deleting the previous graph unless ``wipe`` is False."""
+    create_constraints(driver)
+    if wipe:
+        wipe_graph(driver)
+
+    ifaces = facts["interfaces"]
+    router_names = {r["name"] for r in facts["routers"]}
+
+    _run(driver, "UNWIND $rows AS r MERGE (n:Router {name: r.name}) SET n += r",
+         rows=[_clean(r) for r in facts["routers"]])
+    _run(driver, "UNWIND $rows AS r MERGE (n:Host {name: r.name}) SET n += r",
+         rows=[_clean({k: v for k, v in h.items() if k != "services"}) for h in facts["hosts"]])
+    _run(driver, "UNWIND $rows AS r MERGE (n:Zone {name: r.name}) SET n.cidr = r.cidr", rows=facts["zones"])
+
+    rows = [{"id": f"{i['device']}:{i['name']}", "props": _clean({k: i[k] for k in (
+        "name", "device", "address", "kind", "zone", "ospf_cost", "ospf_passive")}), "owner": i["device"],
+        "cidr": i["network"], "is_router": i["device"] in router_names} for i in ifaces]
+    _run(driver, """
+        UNWIND $rows AS r
+        MERGE (i:Interface {id: r.id}) SET i += r.props
+        WITH r, i
+        CALL (r, i) {
+            WITH r, i WHERE r.is_router MATCH (o:Router {name: r.owner}) MERGE (o)-[:HAS_INTERFACE]->(i)
+        }
+        CALL (r, i) {
+            WITH r, i WHERE NOT r.is_router MATCH (o:Host {name: r.owner}) MERGE (o)-[:HAS_INTERFACE]->(i)
+        }
+        MERGE (s:Subnet {cidr: r.cidr})
+        MERGE (i)-[:IN_SUBNET]->(s)""", rows=rows)
+
+    # A subnet belongs to every zone that contains it (zones nest: web is inside datacenter).
+    zone_nets = {z["name"]: ipaddress.ip_network(z["cidr"]) for z in facts["zones"]}
+    part_of = [{"cidr": c, "zone": z} for c in sorted({i["network"] for i in ifaces})
+               for z, n in zone_nets.items() if ipaddress.ip_network(c).subnet_of(n)]
+    _run(driver, "UNWIND $rows AS r MATCH (s:Subnet {cidr: r.cidr}), (z:Zone {name: r.zone}) "
+                 "MERGE (s)-[:PART_OF]->(z)", rows=part_of)
+
+    _run(driver, """
+        UNWIND $rows AS r
+        MATCH (a:Interface {id: r.a}), (b:Interface {id: r.b}) MERGE (a)-[:CONNECTED_TO]->(b)""",
+         rows=[{"a": f"{x['a_device']}:{x['a_interface']}", "b": f"{x['b_device']}:{x['b_interface']}"}
+               for x in facts["links"]])
+
+    _run(driver, "UNWIND $rows AS r MATCH (h:Host {name: r.host}) "
+                 "MERGE (s:Service {id: r.id}) SET s.proto = r.proto, s.port = r.port MERGE (h)-[:RUNS]->(s)",
+         rows=[{"host": h["name"], "id": f"{h['name']}:{s['proto']}/{s['port']}", **s}
+               for h in facts["hosts"] for s in h["services"]])
+
+    _run(driver, "UNWIND $rows AS r MATCH (h:Host {name: r.host}) "
+                 "MERGE (f:FirewallRule {id: r.id}) SET f += r.props MERGE (h)-[:PROTECTED_BY]->(f)",
+         rows=[{"host": r["host"], "id": f"{r['host']}#{r['index']}", "props": _clean(r)}
+               for r in facts["firewall_rules"]])
+
+    _load_routing(driver, facts, router_names)
+    _load_policies(driver, facts)
+    _load_flows(driver, facts, router_names)
+
+
+def _load_routing(driver: Driver, facts: dict[str, Any], router_names: set[str]) -> None:
+    _run(driver, "UNWIND $rows AS r MATCH (a:Router {name: r.router}), (b:Router {name: r.peer_router}) "
+                 "MERGE (a)-[o:OSPF_ADJ {interface: r.interface}]->(b) "
+                 "SET o.status = r.status, o.peer_interface = r.peer_interface", rows=facts["ospf_sessions"])
+
+    owner = {ipaddress.ip_interface(i["address"]).ip.compressed: i["device"] for i in facts["interfaces"]
+             if i["device"] in router_names}
+    via_router, connected = [], []
+    for r in facts["routes"]:
+        props = {"network": r["network"], "protocol": r["protocol"], "metric": r["metric"],
+                 "next_hop_ip": r["next_hop_ip"], "interface": r["next_hop_interface"]}
+        nh = owner.get(r["next_hop_ip"] or "")
+        if nh:
+            via_router.append({"router": r["router"], "target": nh, "props": _clean(props)})
+        elif r["next_hop_ip"] is None:
+            connected.append({"router": r["router"], "target": r["network"], "props": _clean(props)})
+    # CREATE, not MERGE: ECMP gives several routes to the same network via the same router pair.
+    _run(driver, "UNWIND $rows AS r MATCH (a:Router {name: r.router}), (b:Router {name: r.target}) "
+                 "CREATE (a)-[x:ROUTE]->(b) SET x = r.props", rows=via_router)
+    _run(driver, "UNWIND $rows AS r MATCH (a:Router {name: r.router}), (b:Subnet {cidr: r.target}) "
+                 "CREATE (a)-[x:ROUTE]->(b) SET x = r.props", rows=connected)
+
+
+def _load_policies(driver: Driver, facts: dict[str, Any]) -> None:
+    _run(driver, "UNWIND $rows AS r MERGE (p:Policy {id: r.id}) "
+                 "SET p.kind = r.kind, p.description = r.description, p.ports = r.ports",
+         rows=facts["policies"])
+    links = [{"id": p["id"], "name": n, "role": role}
+             for p in facts["policies"] for role, names in (("from", p["from"]), ("to", p["to"])) for n in names]
+    _run(driver, """
+        UNWIND $rows AS r
+        MATCH (p:Policy {id: r.id}) MATCH (t) WHERE (t:Zone OR t:Host) AND t.name = r.name
+        MERGE (p)-[c:CONSTRAINS]->(t) SET c.role = r.role""", rows=links)
+    _run(driver, """
+        UNWIND $rows AS r
+        MERGE (b:BusinessService {name: r.name}) SET b.id = r.id, b.ports = r.ports
+        WITH b, r MATCH (s:Host {name: r.src}), (d:Host {name: r.dst})
+        MERGE (b)-[:FROM]->(s) MERGE (b)-[:TO]->(d)""", rows=facts["business_services"])
+
+
+def _load_flows(driver: Driver, facts: dict[str, Any], router_names: set[str]) -> None:
+    flows, via = [], []
+    for r in facts["reachability"]:
+        fid = f"{r['src_host']} -> {r['dst_host']} {r['service']}"
+        flows.append({"id": fid, "src": r["src_host"], "dst": r["dst_host"], "service": r["service"],
+                      "allowed": r["allowed"]})
+        via += [{"id": fid, "router": d, "hop": n} for n, d in enumerate(r["path"]) if d in router_names]
+    _run(driver, """
+        UNWIND $rows AS r
+        MERGE (f:Flow {id: r.id}) SET f.src = r.src, f.dst = r.dst, f.service = r.service, f.allowed = r.allowed
+        WITH f, r MATCH (s:Host {name: r.src}), (d:Host {name: r.dst})
+        MERGE (f)-[:SRC]->(s) MERGE (f)-[:DST]->(d)""", rows=flows)
+    _run(driver, "UNWIND $rows AS r MATCH (f:Flow {id: r.id}), (x:Router {name: r.router}) "
+                 "MERGE (f)-[v:VIA {hop: r.hop}]->(x)", rows=via)
+
+
+def counts(driver: Driver) -> tuple[dict[str, int], dict[str, int]]:
+    """Node counts by label and relationship counts by type."""
+    nodes, _, _ = driver.execute_query("MATCH (n) RETURN labels(n)[0] AS k, count(*) AS c ORDER BY k")
+    rels, _, _ = driver.execute_query("MATCH ()-[r]->() RETURN type(r) AS k, count(*) AS c ORDER BY k")
+    return {r["k"]: r["c"] for r in nodes}, {r["k"]: r["c"] for r in rels}
+
+
+def main() -> None:
+    with get_driver() as driver:
+        load_graph(load_facts(), driver)
+        nodes, rels = counts(driver)
+    print("nodes:", json.dumps(nodes))
+    print("relationships:", json.dumps(rels))
+
+
+if __name__ == "__main__":
+    main()

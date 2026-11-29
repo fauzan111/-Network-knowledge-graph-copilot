@@ -1,0 +1,68 @@
+"""Graph load: needs the Neo4j container and a generated data/facts.json."""
+
+from __future__ import annotations
+
+import pytest
+
+from netkg import graph as G
+
+pytestmark = [
+    pytest.mark.neo4j,
+    pytest.mark.skipif(not G.neo4j_available(), reason="Neo4j not reachable"),
+    pytest.mark.skipif(not G.FACTS_PATH.exists(), reason="run `python -m netkg.facts` first"),
+]
+
+
+@pytest.fixture(scope="module")
+def driver():
+    with G.get_driver() as d:
+        G.load_graph(G.load_facts(), d)
+        yield d
+
+
+def scalar(driver, cypher: str):
+    records, _, _ = driver.execute_query(cypher)
+    return records[0][0]
+
+
+def test_node_counts(driver):
+    assert scalar(driver, "MATCH (n:Router) RETURN count(n)") == 6
+    assert scalar(driver, "MATCH (n:Host) RETURN count(n)") == 6
+
+
+def test_connected_to_counts(driver):
+    assert scalar(driver, "MATCH (:Router)-[:HAS_INTERFACE]->(:Interface)-[c:CONNECTED_TO]-"
+                          "(:Interface)<-[:HAS_INTERFACE]-(:Router) RETURN count(DISTINCT c)") == 8
+    assert scalar(driver, "MATCH (:Router)-[:HAS_INTERFACE]->(:Interface)-[c:CONNECTED_TO]-"
+                          "(:Interface)<-[:HAS_INTERFACE]-(:Host) RETURN count(DISTINCT c)") == 6
+
+
+def test_every_flow_has_src_and_dst(driver):
+    assert scalar(driver, "MATCH (f:Flow) RETURN count(f)") > 0
+    assert scalar(driver, "MATCH (f:Flow) WHERE NOT (f)-[:SRC]->(:Host) OR NOT (f)-[:DST]->(:Host) "
+                          "RETURN count(f)") == 0
+    assert scalar(driver, "MATCH (f:Flow {id: 'hq-pc -> web1 tcp/443'}) RETURN f.allowed") is True
+
+
+def test_routes_resolve(driver):
+    assert scalar(driver, "MATCH (:Router)-[r:ROUTE]->(:Router) RETURN count(r)") > 0
+    assert scalar(driver, "MATCH (:Router)-[r:ROUTE]->(:Subnet) RETURN count(r)") > 0
+
+
+def test_reload_is_idempotent(driver):
+    before = scalar(driver, "MATCH (n) RETURN count(n)")
+    G.load_graph(G.load_facts(), driver)
+    assert scalar(driver, "MATCH (n) RETURN count(n)") == before
+
+
+def test_constraints_exist(driver):
+    records, _, _ = driver.execute_query("SHOW CONSTRAINTS YIELD labelsOrTypes RETURN labelsOrTypes")
+    labels = {r[0][0] for r in records}
+    assert set(G.CONSTRAINTS) <= labels
+
+
+@pytest.mark.parametrize("question,cypher", G.EXAMPLE_QUERIES, ids=[q for q, _ in G.EXAMPLE_QUERIES])
+def test_example_queries_return_rows(driver, question, cypher):
+    records, _, _ = driver.execute_query(cypher)
+    assert records, question
+    assert cypher in G.SCHEMA_TEXT
