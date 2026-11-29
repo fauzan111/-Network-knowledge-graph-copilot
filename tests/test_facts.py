@@ -25,6 +25,7 @@ def test_parse_iptables_rules_and_policy():
     assert rules[0]["proto"] == "icmp" and rules[0]["src"] == "10.1.99.0/24" and rules[0]["dport"] is None
     assert rules[1]["sport"] == 5432 and rules[1]["dport"] is None
     assert rules[2]["action"] == "DROP" and rules[2]["dst"] == "10.3.10.10/32" and rules[2]["dport"] == 443
+    assert [r["kind"] for r in rules] == ["rule", "rule", "rule", "policy"]
     assert rules[3]["action"] == "DROP" and rules[3]["src"] == "0.0.0.0/0" and rules[3]["line"].startswith("policy")
 
 
@@ -87,3 +88,14 @@ def test_build_facts_against_batfish():
     assert not flows[("guest-pc", "web1", "tcp/443")]["allowed"]
     assert flows[("hq-pc", "web1", "tcp/443")]["path"][0] == "hq-pc"
     assert len(facts["ospf_sessions"]) == 16 and facts["routes"]
+
+
+@needs_batfish
+@pytest.mark.skipif(not NETWORK.exists(), reason="project 4 network directory not found")
+def test_build_facts_deterministic_and_ecmp():
+    a, b = F.build_facts(NETWORK), F.build_facts(NETWORK)
+    assert a == b
+    row = next(r for r in a["reachability"] if (r["src_host"], r["dst_host"], r["service"]) == ("hq-pc", "db1", "icmp"))
+    assert row["path"] == row["paths"][0]
+    mids = {d for p in row["paths"] for d in p}
+    assert len(row["paths"]) > 1 and {"core1", "core2"} <= mids

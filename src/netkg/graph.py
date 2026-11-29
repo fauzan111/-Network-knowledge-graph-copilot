@@ -33,8 +33,9 @@ EXAMPLE_QUERIES: list[tuple[str, str]] = [
     ("Who can reach db1 on tcp/5432?",
      ("MATCH (f:Flow {service: 'tcp/5432', allowed: true})-[:DST]->(:Host {name: 'db1'}) "
      "MATCH (f)-[:SRC]->(s:Host) RETURN s.name AS host ORDER BY host")),
-    ("Which allowed flows traverse core2 (what is exposed if core2 fails)?",
-     "MATCH (f:Flow {allowed: true})-[:VIA]->(:Router {name: 'core2'}) RETURN f.id AS flow ORDER BY flow"),
+    ("Which routers appear on any forward path of the flow 'hq-pc -> db1 tcp/5432'?",
+     ("MATCH (:Flow {id: 'hq-pc -> db1 tcp/5432'})-[:VIA]->(r:Router) "
+      "RETURN DISTINCT r.name AS router ORDER BY router")),
     ("Which routers are OSPF neighbours of core1?",
      ("MATCH (:Router {name: 'core1'})-[:OSPF_ADJ {status: 'ESTABLISHED'}]->(n:Router) "
      "RETURN n.name AS router ORDER BY router")),
@@ -58,11 +59,12 @@ Nodes
   (:Host {name, address, gateway, zone, firewall})
   (:Interface {id: "device:if", name, device, address, kind: p2p|lan|loopback|host, zone, ospf_cost, ospf_passive})
   (:Subnet {cidr})  (:Zone {name, cidr})  (:Service {id: "host:proto/port", proto, port})
-  (:FirewallRule {id: "host#index", host, index, action: ACCEPT|DROP, src, dst, proto, dport, sport, line})
-      the last rule of a host is its chain policy (src 0.0.0.0/0); rules are evaluated by ascending index
+  (:FirewallRule {id: "host#index", host, index, kind: rule|policy, action: ACCEPT|DROP, src, dst, proto, dport, sport, line})
+      evaluated by ascending index; the last entry of a host has kind='policy' (its chain default,
+      src 0.0.0.0/0). To count a host's rules, count only kind='rule'.
   (:Policy {id, kind: deny|only|require, description, ports})
   (:BusinessService {id, name, ports})
-  (:Flow {id: "<src> -> <dst> <service>", src, dst, service: "tcp/443"|"icmp", allowed})
+  (:Flow {id: "<src> -> <dst> <service>", src, dst, service: "tcp/443"|"icmp", allowed, n_paths})
       allowed = request and reply both accepted by Batfish; a Flow exists for every host pair and service
   (:Alarm {id, type, severity, ts})
 
@@ -77,8 +79,11 @@ Relationships
       next-hop router, or the connected subnet for connected routes
   (Policy)-[:CONSTRAINS {role: from|to}]->(Zone|Host)
   (BusinessService)-[:FROM]->(Host), (BusinessService)-[:TO]->(Host)
-  (Flow)-[:SRC]->(Host), (Flow)-[:DST]->(Host), (Flow)-[:VIA {hop}]->(Router)
-      VIA lists the routers on the forward path; hop is the position in the full path (the source host is 0)
+  (Flow)-[:SRC]->(Host), (Flow)-[:DST]->(Host), (Flow)-[:VIA {path, hop}]->(Router)
+      VIA lists the routers on the forward path(s). With ECMP a flow has several paths: `path` numbers
+      them (0, 1, ...) and `hop` is the position in that path (the source host is 0). A router is on
+      "any" path if a VIA to it exists; it is on "every" path if its VIA `path` values cover all the
+      flow's paths: count(DISTINCT v.path) = max over the flow's VIA of path + 1.
   (Alarm)-[:ON]->(Router|Interface|Host)
 
 Example questions and Cypher
@@ -118,10 +123,11 @@ def create_constraints(driver: Driver) -> None:
                      f"FOR (n:{label}) REQUIRE n.{prop} IS UNIQUE")
 
 
-def wipe_graph(driver: Driver) -> None:
-    """Delete everything except Doc nodes, which belong to the text-RAG index and are expensive to
-    re-embed; they do not depend on the facts graph."""
-    _run(driver, "MATCH (n) WHERE NOT n:Doc DETACH DELETE n")
+def wipe_graph(driver: Driver, alarms: bool = False) -> None:
+    """Delete the facts graph but keep Doc nodes (expensive to re-embed) and, by default, Alarm
+    nodes (live alarms must survive a reload).  Alarm relationships to rebuilt nodes are lost."""
+    keep = ["Doc"] + ([] if alarms else ["Alarm"])
+    _run(driver, "MATCH (n) WHERE none(l IN labels(n) WHERE l IN $keep) DETACH DELETE n", keep=keep)
 
 
 def _clean(d: dict[str, Any]) -> dict[str, Any]:
@@ -185,6 +191,7 @@ def load_graph(facts: dict[str, Any], driver: Driver, wipe: bool = True) -> None
     _load_routing(driver, facts, router_names)
     _load_policies(driver, facts)
     _load_flows(driver, facts, router_names)
+    verify_graph(driver, facts)
 
 
 def _load_routing(driver: Driver, facts: dict[str, Any], router_names: set[str]) -> None:
@@ -231,16 +238,51 @@ def _load_flows(driver: Driver, facts: dict[str, Any], router_names: set[str]) -
     flows, via = [], []
     for r in facts["reachability"]:
         fid = f"{r['src_host']} -> {r['dst_host']} {r['service']}"
+        paths = r.get("paths") or ([r["path"]] if r["path"] else [])
         flows.append({"id": fid, "src": r["src_host"], "dst": r["dst_host"], "service": r["service"],
-                      "allowed": r["allowed"]})
-        via += [{"id": fid, "router": d, "hop": n} for n, d in enumerate(r["path"]) if d in router_names]
+                      "allowed": r["allowed"], "n_paths": len(paths)})
+        via += [{"id": fid, "router": d, "path": i, "hop": n}
+                for i, p in enumerate(paths) for n, d in enumerate(p) if d in router_names]
     _run(driver, """
         UNWIND $rows AS r
-        MERGE (f:Flow {id: r.id}) SET f.src = r.src, f.dst = r.dst, f.service = r.service, f.allowed = r.allowed
+        MERGE (f:Flow {id: r.id})
+        SET f.src = r.src, f.dst = r.dst, f.service = r.service, f.allowed = r.allowed,
+            f.n_paths = r.n_paths
         WITH f, r MATCH (s:Host {name: r.src}), (d:Host {name: r.dst})
         MERGE (f)-[:SRC]->(s) MERGE (f)-[:DST]->(d)""", rows=flows)
     _run(driver, "UNWIND $rows AS r MATCH (f:Flow {id: r.id}), (x:Router {name: r.router}) "
-                 "MERGE (f)-[v:VIA {hop: r.hop}]->(x)", rows=via)
+                 "MERGE (f)-[v:VIA {path: r.path, hop: r.hop}]->(x)", rows=via)
+
+
+def expected_counts(facts: dict[str, Any]) -> dict[str, int]:
+    """What the graph must contain, derived independently from the facts (label or rel type -> count)."""
+    router_names = {r["name"] for r in facts["routers"]}
+    owner = {ipaddress.ip_interface(i["address"]).ip.compressed for i in facts["interfaces"]
+             if i["device"] in router_names}
+    hops = 0
+    for r in facts["reachability"]:
+        paths = r.get("paths") or ([r["path"]] if r["path"] else [])
+        hops += sum(d in router_names for p in paths for d in p)
+    return {
+        "Router": len(facts["routers"]), "Host": len(facts["hosts"]), "Interface": len(facts["interfaces"]),
+        "Zone": len(facts["zones"]), "FirewallRule": len(facts["firewall_rules"]),
+        "Policy": len(facts["policies"]), "BusinessService": len(facts["business_services"]),
+        "Flow": len(facts["reachability"]), "CONNECTED_TO": len(facts["links"]),
+        "OSPF_ADJ": len(facts["ospf_sessions"]), "VIA": hops, "SRC": len(facts["reachability"]),
+        "DST": len(facts["reachability"]), "FROM": len(facts["business_services"]),
+        "TO": len(facts["business_services"]),
+        "ROUTE": sum(1 for r in facts["routes"] if r["next_hop_ip"] in owner or r["next_hop_ip"] is None),
+    }
+
+
+def verify_graph(driver: Driver, facts: dict[str, Any]) -> None:
+    """Fail loudly if any batch silently dropped rows (a MATCH that finds nothing writes nothing)."""
+    nodes, rels = counts(driver)
+    actual = {**nodes, **rels}
+    bad = [f"{k}: expected {v}, got {actual.get(k, 0)}" for k, v in expected_counts(facts).items()
+           if actual.get(k, 0) != v]
+    if bad:
+        raise RuntimeError("graph load does not match facts: " + "; ".join(bad))
 
 
 def counts(driver: Driver) -> tuple[dict[str, int], dict[str, int]]:

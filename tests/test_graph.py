@@ -49,10 +49,32 @@ def test_routes_resolve(driver):
     assert scalar(driver, "MATCH (:Router)-[r:ROUTE]->(:Subnet) RETURN count(r)") > 0
 
 
-def test_reload_is_idempotent(driver):
-    before = scalar(driver, "MATCH (n) RETURN count(n)")
+def test_reload_is_idempotent_and_keeps_doc_and_alarm(driver):
+    driver.execute_query("MERGE (:Doc {id: 'keep-doc'}) MERGE (:Alarm {id: 'keep-alarm'})")
+    before = (scalar(driver, "MATCH (n) RETURN count(n)"), scalar(driver, "MATCH ()-[r]->() RETURN count(r)"))
     G.load_graph(G.load_facts(), driver)
-    assert scalar(driver, "MATCH (n) RETURN count(n)") == before
+    after = (scalar(driver, "MATCH (n) RETURN count(n)"), scalar(driver, "MATCH ()-[r]->() RETURN count(r)"))
+    assert before == after
+    assert scalar(driver, "MATCH (n) WHERE n.id IN ['keep-doc', 'keep-alarm'] RETURN count(n)") == 2
+    G.wipe_graph(driver, alarms=True)
+    assert scalar(driver, "MATCH (n:Alarm {id: 'keep-alarm'}) RETURN count(n)") == 0
+    driver.execute_query("MATCH (d:Doc {id: 'keep-doc'}) DELETE d")
+    G.load_graph(G.load_facts(), driver)
+
+
+def test_ecmp_flow_has_both_core_paths(driver):
+    rows, _, _ = driver.execute_query(
+        "MATCH (f:Flow)-[v:VIA]->(r:Router) WHERE f.n_paths > 1 AND f.id STARTS WITH 'hq-pc -> db1' "
+        "RETURN DISTINCT r.name AS r")
+    assert {"core1", "core2"} <= {x["r"] for x in rows}
+    assert scalar(driver, "MATCH (f:Flow) WHERE f.n_paths > 1 RETURN count(f)") > 0
+
+
+def test_firewall_rule_kind(driver):
+    assert scalar(driver, "MATCH (:Host {name: 'web1'})-[:PROTECTED_BY]->(r:FirewallRule {kind: 'rule'}) "
+                          "RETURN count(r)") == 5
+    assert scalar(driver, "MATCH (:Host {name: 'web1'})-[:PROTECTED_BY]->(r:FirewallRule {kind: 'policy'}) "
+                          "RETURN count(r)") == 1
 
 
 def test_constraints_exist(driver):

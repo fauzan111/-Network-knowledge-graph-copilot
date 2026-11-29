@@ -94,12 +94,12 @@ def parse_iptables(host: str, text: str) -> list[dict[str, Any]]:
             "proto": opts.get("-p", "any"),
             "dport": int(opts["--dport"]) if "--dport" in opts else None,
             "sport": int(opts["--sport"]) if "--sport" in opts else None,
-            "line": line,
+            "line": line, "kind": "rule",
         })
     if policy is not None:
         rules.append({
             "host": host, "index": len(rules), "action": policy, "src": "0.0.0.0/0", "dst": "0.0.0.0/0",
-            "proto": "any", "dport": None, "sport": None, "line": f"policy INPUT {policy}",
+            "proto": "any", "dport": None, "sport": None, "line": f"policy INPUT {policy}", "kind": "policy",
         })
     return rules
 
@@ -321,16 +321,24 @@ def _headers(spec: str, address: str) -> dict[str, Any]:
 
 def _reach_row(src: str, dst: str, spec: str, ans) -> dict[str, Any]:
     """Allowed iff every forward and reverse trace is ACCEPTED: stateless host firewalls
-    need the reply to be permitted too, exactly as in netchange's ``flow_ok``."""
+    need the reply to be permitted too, exactly as in netchange's ``flow_ok``.
+
+    Under ECMP Batfish returns several forward traces; ``paths`` keeps every distinct device
+    path (first-seen order, deterministic) and ``path`` is ``paths[0]``, kept for consumers
+    that only want one example path.
+    """
     allowed = not ans.empty
-    path: list[str] = []
-    for n, row in enumerate(ans.itertuples()):
+    paths: list[list[str]] = []
+    for row in ans.itertuples():
         fwd, rev = row.Forward_Traces, row.Reverse_Traces
-        if n == 0 and fwd:
-            path = [h.node for h in fwd[0].hops]
+        for t in fwd:
+            p = [h.node for h in t.hops]
+            if p and p not in paths:
+                paths.append(p)
         if any(t.disposition != "ACCEPTED" for t in fwd) or not rev or any(t.disposition != "ACCEPTED" for t in rev):
             allowed = False
-    return {"src_host": src, "dst_host": dst, "service": spec, "allowed": allowed, "path": path}
+    return {"src_host": src, "dst_host": dst, "service": spec, "allowed": allowed,
+            "path": paths[0] if paths else [], "paths": paths}
 
 
 def build_facts(network_dir: str | Path | None = None) -> dict[str, Any]:
