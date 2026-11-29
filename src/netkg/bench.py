@@ -43,6 +43,7 @@ SNAP_PREFIX = "kg-bench-"
 DEFAULT_SOURCE = "../AI network-change assistant with pre-deployment verification/network"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUT_PATH = PROJECT_ROOT / "data" / "questions.jsonl"
+CACHE_DIR = PROJECT_ROOT / "build" / "bench-cache"
 
 Category = Literal["lookup", "path", "reachability", "policy", "blast_radius", "alarm_rca", "unanswerable"]
 AnswerType = Literal["entities", "boolean", "number", "text"]
@@ -235,13 +236,26 @@ class Oracle:
 
     # ---- reachability ---------------------------------------------------------------------
     def allowed(self, failure: Failure) -> dict[tuple[str, str, str], bool]:
-        """Allowed status of every service flow and every ICMP pair under ``failure``."""
+        """Allowed status of every service flow and every ICMP pair under ``failure``.
+
+        Results are cached on disk (build/, git-ignored) keyed by the config digest and the
+        failure, because each matrix costs ~10 s of Batfish traceroutes.
+        """
         key = failure.key()
-        if key not in self._matrix:
+        if key in self._matrix:
+            return self._matrix[key]
+        digest = self._state_for(failure).digest()
+        cache_file = CACHE_DIR / f"matrix-{digest}-{hashlib.sha1(key.encode()).hexdigest()[:12]}.json"
+        if cache_file.exists():
+            rows = json.loads(cache_file.read_text())
+            self._matrix[key] = {(r[0], r[1], r[2]): r[3] for r in rows}
+        else:
             snap = self.snapshot(failure)
             self._matrix[key] = {
                 f: self.v.flow_ok(snap, f[0], f[1], f[2])[0] for f in self.service_flows() + self.icmp_flows()
             }
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps([[*f, v] for f, v in self._matrix[key].items()]))
         return self._matrix[key]
 
     def broken(self, failure: Failure, icmp: bool = False, base: Failure | None = None) -> list[str]:
@@ -255,13 +269,15 @@ class Oracle:
         )
 
     def broken_business(self, failure: Failure) -> list[str]:
-        """Business-service ids (require invariants) that work in baseline and not under failure."""
+        """Business-service ids (require invariants) allowed in baseline and not under failure.
+
+        Every require flow is also a service flow, so the cached matrix answers it.
+        """
+        before, after = self.allowed(Failure()), self.allowed(failure)
         out = []
         for rule in self.inv["require"]:
-            snap0, snap1 = self.snapshot(Failure()), self.snapshot(failure)
-            ok0 = self.v.flow_ok(snap0, rule["from"], rule["to"], rule["ports"])[0]
-            ok1 = self.v.flow_ok(snap1, rule["from"], rule["to"], rule["ports"])[0]
-            if ok0 and not ok1:
+            f = (rule["from"], rule["to"], rule["ports"])
+            if before[f] and not after[f]:
                 out.append(rule["id"])
         return sorted(out)
 
@@ -327,7 +343,7 @@ class Builder:
     # ---- lookup ---------------------------------------------------------------------------
     def lookup(self) -> None:
         t, o = self.topo, self.o
-        why = "From topology.yml of the source network."
+        why = "From topology.yml of the source network. Address answers are bare IPs without prefix length."
 
         def zone_hosts(zone: str) -> list[str]:
             return o.v.hosts_in(zone)
@@ -401,7 +417,11 @@ class Builder:
     # ---- reachability ---------------------------------------------------------------------
     def reachability(self) -> None:
         o, base = self.o, Failure()
-        why = "Batfish bidirectional traceroute (request accepted and reply returns) on the healthy network."
+        why = (
+            "Allowed = Batfish bidirectional traceroute with the default ephemeral source port is accepted both "
+            "ways (request and reply) on the healthy network. A source port of 5432 is not tried, so the "
+            "stateless --sport 5432 return rule on web1 does not make db1 -> web1 count as allowed."
+        )
         for src, dst, port in (("guest-pc", "web1", 443), ("hq-pc", "web1", 443), ("branch-pc", "db1", 5432),
                                ("web1", "db1", 5432), ("mgmt-pc", "db1", 22), ("hq-pc", "web1", 22),
                                ("mgmt-pc", "web1", 80), ("hq-pc", "db1", 5432), ("guest-pc", "db1", 22),
@@ -486,62 +506,100 @@ class Builder:
         self.add("policy", "Is web1 allowed to open connections to db1 on 5432?", "boolean",
                  [o.can_reach(base, "web1", "db1", "tcp/5432")], "Batfish bidirectional traceroute on tcp/5432.")
         n_rules = len(re.findall(r"^-A INPUT", (o.dir / "hosts" / "web1" / "iptables.rules").read_text(), re.MULTILINE))
-        self.add("policy", "How many INPUT rules does the web1 host firewall have?", "number", [n_rules],
-                 "Count of `-A INPUT` lines in web1's iptables.rules.")
+        self.add("policy", "How many explicit -A INPUT rules (not counting the default chain policy) does the web1 host firewall have?", "number", [n_rules],
+                 "Count of `-A INPUT` lines in web1's iptables.rules; the `:INPUT DROP` default policy is not a rule.")
 
     # ---- blast radius -----------------------------------------------------------------------
     def _scn(self, nodes: tuple[str, ...] = (), links: tuple[str, ...] = ()) -> dict[str, Any]:
         return {"fail_nodes": list(nodes), "fail_links": list(links), "alarms": []}
 
     def blast_radius(self) -> None:
+        """Failure what-ifs. Every question names what is counted (service flows, business
+        services or ICMP connectivity) so a correct human answer is never scored wrong by a
+        hidden metric. Single failures in a redundant core are deliberately empty; the double
+        failures and both-uplink cases keep the set from being answerable with "nothing"."""
         o = self.o
-        core = ("Batfish: exact per-flow bidirectional traceroute on a forked snapshot; flows to listening TCP "
-                "services allowed before and not allowed after. ")
-        links = [link_str(x) for x in o.topo.links]
+        why_flow = (
+            "Counted: TCP service flows '<src> -> <dst> tcp/<port>' for every port the destination listens on. "
+            "A flow is allowed when Batfish bidirectional traceroute (default ephemeral source port) is accepted "
+            "both ways. Expected = allowed in the healthy network and not allowed on the forked failure snapshot. "
+            "Empty means redundancy keeps every service flow up. ICMP is not counted."
+        )
+        why_biz = (
+            "Counted: business services = the require invariants (ids). Expected = those whose flow is allowed "
+            "in the healthy network (Batfish bidirectional traceroute) and not on the failure snapshot."
+        )
+        why_conn = (
+            "Counted: ICMP connectivity '<src> -> <dst> icmp' between every ordered host pair, allowed when "
+            "Batfish bidirectional traceroute is accepted both ways. Expected = allowed before, not after. "
+            "TCP services are not counted."
+        )
+
+        def uplinks(r: str) -> tuple[str, ...]:
+            return tuple(sorted(link_str(x) for x in o.topo.links
+                                if r in (x[0], x[2]) and ({x[0], x[2]} & {"core1", "core2"})))
+
+        def lk(a: str, b: str) -> str:
+            (x,) = [x for x in o.topo.links if {x[0], x[2]} == {a, b}]
+            return link_str(x)
+
+        def ask(label: str, f: Failure, metric: str) -> None:
+            sc = self._scn(f.nodes, f.links)
+            if metric == "service":
+                q = self.pick([f"Which TCP service flows stop working if {label}?",
+                               f"If {label}, which TCP service flows (requests to listening ports) are lost?",
+                               f"List the TCP service flows that are broken when {label}."])
+                self.add("blast_radius", q, "entities", o.broken(f), why_flow, sc)
+            elif metric == "business":
+                q = self.pick([f"Which business services stop working if {label}?",
+                               f"If {label}, which business services (the required flows) go down?"])
+                self.add("blast_radius", q, "entities", o.broken_business(f), why_biz, sc)
+            else:
+                q = self.pick([f"Which host-to-host ICMP connectivity is lost if {label}?",
+                               f"If {label}, which hosts lose connectivity (ICMP) to which other hosts?"])
+                self.add("blast_radius", q, "entities", o.broken(f, icmp=True), why_conn, sc)
+
         for node in sorted(o.topo.routers):
-            f = Failure(nodes=(node,))
-            q = self.pick([f"What breaks if {node} fails?", f"Which service flows are lost when {node} goes down?",
-                           f"If {node} loses power, which flows stop working?"])
-            self.add("blast_radius", q, "entities", o.broken(f),
-                     core + "Empty means redundancy keeps every service flow up.", self._scn((node,)))
-        for text in links:
-            da, _, db, _ = parse_link(text)
-            f = Failure(links=(text,))
-            q = self.pick([f"If the link between {da} and {db} goes down, which flows are affected?",
-                           f"What breaks if the {da}-{db} link fails?",
-                           f"Which service flows are lost if the link {text} is cut?"])
-            self.add("blast_radius", q, "entities", o.broken(f),
-                     core + "Both interface ends deactivated. Empty means the other path keeps all flows.",
-                     self._scn(links=(text,)))
-        biz = "Business services are the require invariants; expected = ids of those no longer working. "
-        uplinks = {
-            r: tuple(sorted(link_str(x) for x in o.topo.links if r in (x[0], x[2]) and ({x[0], x[2]} & {"core1", "core2"})))
-            for r in ("dc", "hq", "branch")
-        }
-        for r, label in (("dc", "dc"), ("hq", "hq"), ("branch", "branch")):
-            f = Failure(links=uplinks[r])
-            q = self.pick([f"Which business services are affected if {label} loses both uplinks?",
-                           f"If both uplinks of {label} fail, which business services go down?"])
-            self.add("blast_radius", q, "entities", o.broken_business(f), biz + f"Both core uplinks of {r} deactivated.",
-                     self._scn(links=uplinks[r]))
+            ask(f"{node} fails", Failure(nodes=(node,)), "service")
+        for x in o.topo.links:
+            ask(f"the link between {x[0]} and {x[2]} goes down", Failure(links=(link_str(x),)), "service")
         for node in ("core1", "core2", "hq", "dc"):
-            f = Failure(nodes=(node,))
-            self.add("blast_radius", f"Which business services stop working if {node} fails?", "entities",
-                     o.broken_business(f), biz + f"{node} deactivated.", self._scn((node,)))
-        conn = ("Connectivity phrasing: ICMP between every ordered host pair, allowed before and not after "
-                "(bidirectional traceroute on a forked snapshot). ")
-        for node in ("guest", "core2", "branch"):
-            f = Failure(nodes=(node,))
-            self.add("blast_radius", f"Which host-to-host connectivity is lost if {node} fails?", "entities",
-                     o.broken(f, icmp=True), conn + "Flows are '<src> -> <dst> icmp'.", self._scn((node,)))
-        text = link_str(("core2", "eth5", "guest", "eth1"))
-        self.add("blast_radius", "Which connectivity is lost if the guest router's only uplink goes down?", "entities",
-                 o.broken(Failure(links=(text,)), icmp=True), conn, self._scn(links=(text,)))
-        for src, dst, port, node in (("hq-pc", "web1", 443, "core1"), ("mgmt-pc", "db1", 22, "core2")):
-            f = Failure(nodes=(node,))
-            self.add("blast_radius", f"Does {src} keep access to {dst} on port {port} after {node} fails?", "boolean",
-                     [o.can_reach(f, src, dst, f"tcp/{port}")], "Batfish on a snapshot with the router deactivated.",
-                     self._scn((node,)))
+            ask(f"{node} fails", Failure(nodes=(node,)), "business")
+        for node in ("guest", "core2", "branch", "hq", "dc"):
+            ask(f"{node} fails", Failure(nodes=(node,)), "connectivity")
+        ask("the guest router's only uplink goes down", Failure(links=(lk("core2", "guest"),)), "connectivity")
+        for r, metrics in (("dc", ("business", "service", "connectivity")),
+                           ("hq", ("business", "service", "connectivity")),
+                           ("branch", ("business", "connectivity"))):
+            for m in metrics:
+                ask(f"{r} loses both uplinks", Failure(links=uplinks(r)), m)
+        for m in ("service", "business", "connectivity"):
+            ask("core1 and core2 both fail", Failure(nodes=("core1", "core2")), m)
+        combos = [
+            ("core2 fails and the link between core1 and dc goes down",
+             Failure(nodes=("core2",), links=(lk("core1", "dc"),)), ("service", "business")),
+            ("core1 fails and the link between core2 and hq goes down",
+             Failure(nodes=("core1",), links=(lk("core2", "hq"),)), ("service", "connectivity")),
+            ("core2 fails and the link between core1 and hq goes down",
+             Failure(nodes=("core2",), links=(lk("core1", "hq"),)), ("business", "connectivity")),
+            ("core1 fails and the link between core2 and branch goes down",
+             Failure(nodes=("core1",), links=(lk("core2", "branch"),)), ("connectivity",)),
+            ("the links core1-dc and core2-hq both go down",
+             Failure(links=tuple(sorted((lk("core1", "dc"), lk("core2", "hq"))))), ("service",)),
+        ]
+        for label, f, metrics in combos:
+            for m in metrics:
+                ask(label, f, m)
+        for src, dst, port, label, f in (
+            ("hq-pc", "web1", 443, "core1 fails", Failure(nodes=("core1",))),
+            ("mgmt-pc", "db1", 22, "core2 fails", Failure(nodes=("core2",))),
+            ("hq-pc", "web1", 443, "hq loses both uplinks", Failure(links=uplinks("hq"))),
+            ("web1", "db1", 5432, "dc loses both uplinks", Failure(links=uplinks("dc"))),
+        ):
+            self.add("blast_radius", f"Does the TCP service flow {src} -> {dst} on port {port} keep working if {label}?",
+                     "boolean", [o.can_reach(f, src, dst, f"tcp/{port}")],
+                     "Batfish bidirectional traceroute (default ephemeral source port) on the failure snapshot; "
+                     "true when the flow is still allowed.", self._scn(f.nodes, f.links))
 
     # ---- alarm RCA --------------------------------------------------------------------------
     def _alarm_item(self, failure: Failure, causes: list[str], kind: str, extra_why: str = "") -> None:
@@ -592,14 +650,14 @@ class Builder:
     # ---- unanswerable -------------------------------------------------------------------------
     def unanswerable(self) -> None:
         qs = ["What is the current CPU utilisation of core1?", "How long has core2 been up?",
-              "What is the serial number of the dc router?", "Which BGP peers does core1 have and what are their ASNs?",
+              "What is the serial number of the dc router?", "What SNMP community string is configured on core1?",
               "How many input errors has dc eth1 counted today?", "Who last changed the web1 firewall configuration?",
               "What is the current bandwidth utilisation on the core1-hq link?",
               "Which software version of the vendor OS is running on branch, and what is its end-of-support date?",
               "What was the latency from hq-pc to web1 yesterday at noon?", "What is the monthly cost of the dc uplinks?"]
         for q in qs:
             self.add("unanswerable", q, "text", [],
-                     "Not modelled in the source network (no telemetry, inventory, BGP or change history); the copilot must abstain.")
+                     "Not modelled in the source network (no telemetry, inventory, credentials or change history); the copilot must abstain.")
 
     # ---- driver -----------------------------------------------------------------------------
     def build(self) -> list[Question]:

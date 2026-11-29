@@ -95,7 +95,7 @@ def test_schema_and_ids(items: list[dict]) -> None:
     qs = [Question.model_validate(i) for i in items]
     assert len({q.id for q in qs}) == len(qs)
     assert {q.category for q in qs} == CATEGORIES
-    assert 100 <= len(qs) <= 140
+    assert 100 <= len(qs) <= 170
 
 
 def test_category_counts(items: list[dict]) -> None:
@@ -133,3 +133,44 @@ def test_alarm_questions(items: list[dict]) -> None:
         for e in i["expected"]:
             assert LINK_RE.match(e) or re.match(r"^[\w-]+$", e), e
     assert any(len(i["expected"]) == 2 for i in rca)
+
+
+def _find(items: list[dict], category: str, *needles: str, expected: list | None = None) -> dict:
+    """Select an item by stable content (question text / expected), never by id."""
+    hits = [i for i in items if i["category"] == category and all(n in i["question"] for n in needles)
+            and (expected is None or i["expected"] == expected)]
+    assert hits, (category, needles)
+    return hits[0]
+
+
+def test_blast_empty_share_and_wording(items: list[dict]) -> None:
+    blast = [i for i in items if i["category"] == "blast_radius"]
+    ents = [i for i in blast if i["answer_type"] == "entities"]
+    assert sum(not i["expected"] for i in blast) / len(blast) <= 0.40
+    assert len(ents) >= 20
+    for i in blast:
+        assert re.search(r"service|business|connectivity", i["question"]), i["question"]
+        assert not i["question"].startswith("What breaks"), "ambiguous phrasing"
+        assert "Counted:" in i["why"] or i["answer_type"] == "boolean"
+
+
+def test_pinned_ground_truth(items: list[dict]) -> None:
+    dc = _find(items, "blast_radius", "dc fails", "TCP service flows")
+    assert dc["expected"] == sorted([
+        "hq-pc -> web1 tcp/443", "hq-pc -> web1 tcp/80", "mgmt-pc -> db1 tcp/22",
+        "mgmt-pc -> web1 tcp/22", "web1 -> db1 tcp/5432"])
+    guest = _find(items, "blast_radius", "guest fails", "connectivity")
+    assert guest["expected"] == sorted([
+        "branch-pc -> guest-pc icmp", "guest-pc -> branch-pc icmp", "guest-pc -> hq-pc icmp",
+        "guest-pc -> mgmt-pc icmp", "hq-pc -> guest-pc icmp", "mgmt-pc -> guest-pc icmp"])
+    assert _find(items, "blast_radius", "core1 fails", "TCP service flows")["expected"] == []
+    biz = _find(items, "blast_radius", "dc loses both uplinks", "business services")
+    assert biz["expected"] == ["hq-web-http", "hq-web-https", "mgmt-ssh-db1", "mgmt-ssh-web1"]
+    rca = _find(items, "alarm_rca", expected=["core2"])
+    down = {a["device"] for a in rca["scenario"]["alarms"] if a["type"] == "interface-down"}
+    assert down == {"core1", "hq", "branch", "dc", "guest"}
+    assert _find(items, "policy", "branch-pc", "db1")["expected"] == ["branch-no-database"]
+
+
+def test_unanswerable_not_in_data(items: list[dict]) -> None:
+    assert not any("BGP" in i["question"] for i in items if i["category"] == "unanswerable")
