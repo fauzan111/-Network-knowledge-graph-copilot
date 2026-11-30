@@ -85,16 +85,7 @@ def test_constraints_exist(driver):
 
 @pytest.mark.parametrize("question,cypher", G.EXAMPLE_QUERIES, ids=[q for q, _ in G.EXAMPLE_QUERIES])
 def test_example_queries_return_rows(driver, question, cypher):
-    records, _, _ = driver.execute_query(cypher)
+    records, _, _ = driver.execute_query(cypher, G.EXAMPLE_BINDINGS)
     assert records, question
     assert cypher in G.SCHEMA_TEXT
 
-
-def test_schema_text_names_match_facts():
-    """The names listed for the LLMs must be exactly the ones in the network."""
-    facts = G.load_facts()
-    text = G.SCHEMA_TEXT
-    for key, field in [("routers", "routers"), ("hosts", "hosts"), ("zones", "zones")]:
-        line = next(ln for ln in text.splitlines() if ln.strip().startswith(f"{field}:"))
-        listed = [x.strip() for x in line.split(":", 1)[1].split(",")]
-        assert listed == sorted(x["name"] for x in facts[key]), key

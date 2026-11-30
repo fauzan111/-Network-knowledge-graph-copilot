@@ -1,4 +1,4 @@
-"""Text-to-Cypher: pure guard/extraction tests, read-only Neo4j tests, one end-to-end LLM test."""
+"""Text-to-Cypher: extraction and repair-loop tests (the write guard is tested in test_readonly.py), read-only Neo4j tests, one end-to-end LLM test."""
 
 from __future__ import annotations
 
@@ -6,48 +6,6 @@ import pytest
 
 from netkg import graph as G
 from netkg import text2cypher as T
-
-WRITES = [
-    "CREATE (n:Router {name: 'x'}) RETURN n",
-    "MATCH (n) MERGE (m:Host {name: 'x'}) RETURN m",
-    "MATCH (n:Router) DELETE n RETURN 1",
-    "MATCH (n:Router) DETACH DELETE n",
-    "MATCH (n:Router) SET n.name = 'x' RETURN n",
-    "MATCH (n:Router) REMOVE n.name RETURN n",
-    "DROP CONSTRAINT router_name",
-    "LOAD CSV FROM 'file:///x.csv' AS r RETURN r",
-    "CALL dbms.security.listUsers() YIELD username RETURN username",
-    "CALL apoc.periodic.iterate('MATCH (n) RETURN n', 'DELETE n', {}) YIELD batches RETURN batches",
-    "match (n:Router) set n.x = 1 return n",
-    "MATCH (n) RETURN n; MATCH (m) DELETE m",
-    "MATCH (n:Router) FOREACH (x IN [1] | SET n.y = x) RETURN n",
-]
-READS = [
-    "MATCH (n:Router) RETURN n.name",
-    "MATCH (a:Alarm) WHERE a.created > 5 RETURN a.created AS created",
-    "MATCH (f:Flow) WHERE f.id = 'DELETE me' RETURN f.id",
-    "MATCH (f:Flow {id: \"a; CREATE (x)\"}) RETURN f",
-    "MATCH (n:Router) RETURN n.name // SET x\nORDER BY n.name",
-    "MATCH (n:Router) RETURN n.set AS reset, n.merge AS merged",
-    "MATCH (n:Router) RETURN n.name AS `delete`",
-    "MATCH (n:Router) RETURN n.name;",
-    "MATCH (n) CALL (n) { MATCH (n)-[:OSPF_ADJ]->(m) RETURN count(m) AS c } RETURN n.name, c",
-]
-
-
-@pytest.mark.parametrize("cypher", WRITES)
-def test_guard_rejects_writes(cypher):
-    assert T.check_read_only(cypher) is not None
-
-
-@pytest.mark.parametrize("cypher", READS)
-def test_guard_accepts_reads(cypher):
-    assert T.check_read_only(cypher) is None
-
-
-def test_guard_rejects_empty_and_returnless():
-    assert T.check_read_only("  ")
-    assert T.check_read_only("MATCH (n:Router)")
 
 
 def test_extract_cypher_variants():
@@ -103,7 +61,7 @@ class FakeDriver:
 def test_unanswerable_abstains_without_query():
     t = T.Text2Cypher(llm=FakeLLM(["UNANSWERABLE: no CPU data"]), driver=FakeDriver([]))
     a = t.answer("What is the CPU load of core1?")
-    assert a.abstained and not a.citations
+    assert a.abstained and a.parse_ok and not a.citations
 
 
 def test_repair_loop_feeds_back_rejection_then_answers():
@@ -137,7 +95,7 @@ def driver():
 @pytest.mark.parametrize("question,cypher", G.EXAMPLE_QUERIES + T.EXTRA_EXAMPLES)
 def test_example_queries_run_through_executor(driver, question, cypher):
     assert T.check_read_only(cypher) is None
-    assert T.run_read_only(driver, cypher) is not None
+    assert T.run_read_only(driver, cypher, **{**G.EXAMPLE_BINDINGS, **T.EXTRA_BINDINGS}) is not None
 
 
 @pytest.mark.neo4j
@@ -177,3 +135,10 @@ def test_end_to_end_answer():
     a = t.answer("Which routers are OSPF neighbours of core1?")
     assert a.citations and a.citations[0].startswith("cypher:")
     assert "core2" in " ".join(a.entities + [a.text]).lower()
+
+
+def test_prompt_contains_domain_notes_and_no_benchmark_names():
+    from netkg.copilot import DOMAIN_NOTES
+    assert DOMAIN_NOTES in T.SYSTEM_PROMPT and "$router" in T.SYSTEM_PROMPT
+    for _, cypher in T.EXTRA_EXAMPLES:
+        assert "core" not in cypher and "'hq" not in cypher

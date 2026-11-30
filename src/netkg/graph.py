@@ -28,28 +28,32 @@ CONSTRAINTS: dict[str, str] = {
     "Flow": "id", "Alarm": "id",
 }
 
-# Verified against the loaded graph by tests/test_graph.py; each also appears in SCHEMA_TEXT.
+# Few-shot patterns, verified against the loaded graph by tests/test_graph.py (run with EXAMPLE_BINDINGS).
+# They use $parameters instead of real names, so no example is a worked solution to a benchmark
+# question (tests/test_contamination.py enforces that no example hard-codes a network name).
 EXAMPLE_QUERIES: list[tuple[str, str]] = [
-    ("Who can reach db1 on tcp/5432?",
-     ("MATCH (f:Flow {service: 'tcp/5432', allowed: true})-[:DST]->(:Host {name: 'db1'}) "
-     "MATCH (f)-[:SRC]->(s:Host) RETURN s.name AS host ORDER BY host")),
-    ("Which routers appear on any forward path of the flow 'hq-pc -> db1 tcp/5432'?",
-     ("MATCH (:Flow {id: 'hq-pc -> db1 tcp/5432'})-[:VIA]->(r:Router) "
-      "RETURN DISTINCT r.name AS router ORDER BY router")),
-    ("Which routers are OSPF neighbours of core1?",
-     ("MATCH (:Router {name: 'core1'})-[:OSPF_ADJ {status: 'ESTABLISHED'}]->(n:Router) "
-     "RETURN n.name AS router ORDER BY router")),
-    ("Which firewall rules protect web1, in order?",
-     ("MATCH (:Host {name: 'web1'})-[:PROTECTED_BY]->(r:FirewallRule) "
-     "RETURN r.index AS idx, r.action AS action, r.src AS src, r.proto AS proto, r.dport AS dport "
-     "ORDER BY idx")),
-    ("Which policies constrain db1?",
-     "MATCH (p:Policy)-[:CONSTRAINS]->(:Host {name: 'db1'}) RETURN p.id AS id, p.kind AS kind ORDER BY id"),
-    ("Which hosts sit in the datacenter zone, and which business services depend on them?",
-     ("MATCH (h:Host)-[:HAS_INTERFACE]->(:Interface)-[:IN_SUBNET]->(:Subnet)-[:PART_OF]->(:Zone {name: 'datacenter'}) "
-     "OPTIONAL MATCH (b:BusinessService)-[:TO]->(h) "
-     "RETURN h.name AS host, collect(b.name) AS services ORDER BY host")),
+    ("Who can reach host $host on service $service?",
+     ("MATCH (f:Flow {service: $service, allowed: true})-[:DST]->(:Host {name: $host}) "
+      "MATCH (f)-[:SRC]->(s:Host) RETURN s.name AS host ORDER BY host")),
+    ("Which routers appear on any forward path of the flow $flow?",
+     "MATCH (:Flow {id: $flow})-[:VIA]->(r:Router) RETURN DISTINCT r.name AS router ORDER BY router"),
+    ("Which routers are OSPF neighbours of router $router?",
+     ("MATCH (:Router {name: $router})-[:OSPF_ADJ {status: 'ESTABLISHED'}]->(n:Router) "
+      "RETURN n.name AS router ORDER BY router")),
+    ("Which firewall rules protect host $host, in order?",
+     ("MATCH (:Host {name: $host})-[:PROTECTED_BY]->(r:FirewallRule) "
+      "RETURN r.index AS idx, r.kind AS kind, r.action AS action, r.src AS src, r.proto AS proto, "
+      "r.dport AS dport ORDER BY idx")),
+    ("Which policies constrain host $host?",
+     "MATCH (p:Policy)-[:CONSTRAINS]->(:Host {name: $host}) RETURN p.id AS id, p.kind AS kind ORDER BY id"),
+    ("Which hosts are in zone $zone, counting zones nested inside it?",
+     ("MATCH (h:Host)-[:HAS_INTERFACE]->(:Interface)-[:IN_SUBNET]->(:Subnet)-[:PART_OF]->(:Zone {name: $zone}) "
+      "RETURN DISTINCT h.name AS host ORDER BY host")),
 ]
+# One binding that makes every example return rows (tests only; prompts show the $parameters).
+EXAMPLE_BINDINGS: dict[str, str] = {
+    "host": "db1", "service": "tcp/5432", "flow": "hq-pc -> db1 tcp/5432", "router": "core1", "zone": "datacenter",
+}
 
 SCHEMA_TEXT = """\
 Graph schema (Neo4j, Cypher). Names are unique per label.
@@ -89,12 +93,8 @@ Relationships
       flow's paths: count(DISTINCT v.path) = max over the flow's VIA of path + 1.
   (Alarm)-[:ON]->(Router|Interface|Host)
 
-Names in this network (use them exactly)
-  routers: branch, core1, core2, dc, guest, hq
-  hosts: branch-pc, db1, guest-pc, hq-pc, mgmt-pc, web1
-  zones: branch-users, datacenter, db, guest-wifi, hq-users, internal, mgmt, web
-
-Example questions and Cypher
+Example questions and Cypher ($name marks a value taken from the question: write the actual
+value as a literal in your query)
 """ + "\n".join(f"  // {q}\n  {c}\n" for q, c in EXAMPLE_QUERIES)
 
 

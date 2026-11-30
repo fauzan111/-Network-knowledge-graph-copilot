@@ -35,6 +35,26 @@ Reply with one JSON object and nothing else:
 - text: a short human answer.
 - abstained: true if the available information cannot answer the question. Never guess."""
 
+# The same network knowledge goes into every system's prompt, so no system gets extra hints.
+DOMAIN_NOTES = """\
+About this network
+- Names (use them exactly):
+  routers: branch, core1, core2, dc, guest, hq
+  hosts: branch-pc, db1, guest-pc, hq-pc, mgmt-pc, web1
+  zones: branch-users, datacenter, db, guest-wifi, hq-users, internal, mgmt, web
+  Zones nest: web and db are inside datacenter; every zone is inside internal.
+- Routing is OSPF. When several shortest paths have equal cost, all of them are used (ECMP). After a
+  failure OSPF reroutes, so a flow only breaks if no path between its endpoints is left.
+- Each host is attached to one gateway router; if that router fails the host is cut off.
+- Hosts filter traffic with iptables: rules are checked in order, the first match wins, and the chain's
+  default policy applies when no rule matches. A flow is allowed only if both the request and the reply
+  are accepted.
+- "TCP service flows" are requests to ports the destination listens on; "connectivity" means ICMP.
+- Monitoring: when a router dies, each live neighbour raises interface-down and ospf-neighbor-down on
+  the interface facing it; a dead link raises both alarms at both of its ends; a broken business service
+  raises service-probe-failed on its destination host. Probe failures that no router or link failure
+  explains point at the destination host itself (for example its firewall)."""
+
 
 class Answer(BaseModel):
     entities: list[str] = Field(default_factory=list)
@@ -42,6 +62,7 @@ class Answer(BaseModel):
     text: str = ""
     citations: list[str] = Field(default_factory=list)
     abstained: bool = False
+    parse_ok: bool = True  # False when the model's reply had no usable JSON answer: scored as wrong
 
 
 class System(Protocol):
@@ -57,10 +78,13 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     llm_seconds: float = 0.0
+    embed_calls: int = 0
+    embed_seconds: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         return {"calls": self.calls, "input_tokens": self.input_tokens,
-                "output_tokens": self.output_tokens, "llm_seconds": round(self.llm_seconds, 3)}
+                "output_tokens": self.output_tokens, "llm_seconds": round(self.llm_seconds, 3),
+                "embed_calls": self.embed_calls, "embed_seconds": round(self.embed_seconds, 3)}
 
 
 @dataclass
@@ -86,6 +110,11 @@ class LLM:
         self.usage.input_tokens += int(meta.get("input_tokens", 0))
         self.usage.output_tokens += int(meta.get("output_tokens", 0))
         self.usage.llm_seconds += seconds
+
+    def record_embed(self, seconds: float, n: int = 1) -> None:
+        """Account for embedding calls made at question time (query embeddings in RAG)."""
+        self.usage.embed_calls += n
+        self.usage.embed_seconds += seconds
 
     def invoke(self, messages: list[BaseMessage], model: Any = None) -> AIMessage:
         """Invoke ``model`` (default: the plain chat model; pass a ``bind_tools`` result for tool use)."""
@@ -136,7 +165,7 @@ def parse_answer(text: str, citations: list[str] | None = None) -> Answer:
     """Model reply -> Answer. Unparseable replies keep the raw text and no entities."""
     obj = extract_json(text)
     if obj is None:
-        return Answer(text=(text or "").strip()[:2000], citations=citations or [])
+        return Answer(text=(text or "").strip()[:2000], citations=citations or [], parse_ok=False)
     ents = obj.get("entities") or []
     if not isinstance(ents, list):
         ents = [ents]

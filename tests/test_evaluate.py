@@ -86,3 +86,61 @@ def test_expected_bool_reads_list_form():
     assert expected_bool({"expected": [True]}) is True
     with pytest.raises(ValueError):
         expected_bool({"id": "x", "expected": [True, False]})
+
+
+def test_domain_notes_names_match_facts():
+    """The names every system is told must be exactly the ones in the network."""
+    from netkg.copilot import DOMAIN_NOTES
+    from netkg.graph import load_facts
+
+    facts = load_facts()
+    for key in ("routers", "hosts", "zones"):
+        line = next(ln for ln in DOMAIN_NOTES.splitlines() if ln.strip().startswith(f"{key}:"))
+        listed = [x.strip() for x in line.split(":", 1)[1].split(",")]
+        assert listed == sorted(x["name"] for x in facts[key]), key
+
+
+def test_parse_answer_flags_format_errors():
+    from netkg.copilot import parse_answer
+
+    assert parse_answer('{"entities": [], "boolean": null, "text": "", "abstained": false}').parse_ok
+    assert not parse_answer("I think it is core1.").parse_ok
+
+
+def test_crash_and_format_error_are_never_correct():
+    """Reviewer finding: an empty-expected question used to score correct for a crash or bad JSON."""
+    q_empty = {"category": "blast_radius", "answer_type": "entities", "expected": []}
+    assert score(q_empty, Answer())["correct"]  # a real, well-formed "nothing breaks" answer
+    assert not score(q_empty, Answer(), error="RuntimeError: boom")["correct"]
+    s = score(q_empty, Answer(parse_ok=False))
+    assert not s["correct"] and s["format_error"]
+    u = score(Q_UNANS, Answer(abstained=True), error="boom")
+    assert not u["correct"] and "hallucinated" not in u
+
+
+@pytest.mark.parametrize(("text", "ok"), [
+    ("There are 6 routers.", True),
+    ("6.", True),
+    ("13 routers, not 6 links", False),
+    ("between 5 and 6 or 7", False),
+    ("Router core1 has 6 neighbours", True),
+])
+def test_number_in_text_is_strict(text, ok):
+    assert score(Q_NUM, Answer(text=text))["correct"] is ok
+
+
+def test_subnet_does_not_match_host_address():
+    q_host = {"category": "lookup", "answer_type": "text", "expected": ["10.3.20.10"]}
+    q_net = {"category": "lookup", "answer_type": "entities", "expected": ["10.3.0.0/16"]}
+    assert score(q_host, Answer(entities=["10.3.20.10/24"]))["correct"]
+    assert not score(q_net, Answer(entities=["10.3.0.0/24"]))["correct"]
+    assert score(q_net, Answer(entities=["10.3.0.0/16"]))["correct"]
+    assert not score(q_host, Answer(text="10.3.20.10 or 10.3.20.11"))["correct"]
+
+
+def test_always_empty_floor_matches_empty_share():
+    from netkg.evaluate import always_empty_baseline
+
+    floor = always_empty_baseline(load_questions())
+    assert 0.25 <= floor["blast_radius"] <= 0.40
+    assert floor["unanswerable"] == 0.0

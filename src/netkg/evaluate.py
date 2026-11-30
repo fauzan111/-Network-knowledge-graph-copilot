@@ -39,17 +39,22 @@ _WS = re.compile(r"\s+")
 _FLOW = re.compile(r"^(\S+)\s*->\s*(\S+)\s+(\S+)$")
 _LINK = re.compile(r"^(\S+)\s*<->\s*(\S+)$")
 _PREFIX = re.compile(r"^(\d+\.\d+\.\d+\.\d+)/\d+$")
+_NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.]*\d)")
+_IPV4 = re.compile(r"\b\d+\.\d+\.\d+\.\d+(?:/\d+)?\b")
 
 
-def norm(value: Any) -> str:
-    """Canonical form for comparison: case, spacing, link end order, number and IP formatting."""
-    s = _WS.sub(" ", str(value).strip().strip("'\"`").strip()).lower()
+def norm(value: Any, keep_prefix: bool = False) -> str:
+    """Canonical form for comparison: case, spacing, link end order, number and IP formatting.
+
+    A host address written with its mask ("10.3.20.10/24") matches the bare IP, unless the expected
+    answer is itself a network (``keep_prefix``), so a subnet never matches a host address."""
+    s = _WS.sub(" ", str(value).strip().strip("'\"`").strip()).lower().rstrip(".")
     if m := _LINK.match(s):
         a, b = sorted([m.group(1), m.group(2)])
         return f"{a} <-> {b}"
     if m := _FLOW.match(s):
         return f"{m.group(1)} -> {m.group(2)} {m.group(3)}"
-    if m := _PREFIX.match(s):
+    if (m := _PREFIX.match(s)) and not keep_prefix:
         return m.group(1)
     try:
         f = float(s)
@@ -59,7 +64,8 @@ def norm(value: Any) -> str:
 
 
 def prf(expected: list[Any], predicted: list[Any]) -> tuple[float, float, float]:
-    e, p = {norm(x) for x in expected}, {norm(x) for x in predicted}
+    keep = any(_PREFIX.match(str(x).strip()) for x in expected)
+    e, p = {norm(x, keep) for x in expected}, {norm(x, keep) for x in predicted}
     if not e and not p:
         return 1.0, 1.0, 1.0
     tp = len(e & p)
@@ -79,8 +85,29 @@ def expected_bool(q: dict[str, Any]) -> bool:
     return bool(e)
 
 
-def score(q: dict[str, Any], a: Answer) -> dict[str, Any]:
-    """Per-question score. ``correct`` is exact: full set match, right boolean, or right abstention."""
+def _value_in_text(expected: Any, text: str) -> bool:
+    """Single-value answer given only in prose: accept only if the text states exactly one value of
+    that kind (one number, or one IP) and it is the expected one. "13 routers, not 3" is not 3."""
+    want = norm(expected)
+    if _IPV4.fullmatch(str(expected).strip()):
+        found = {norm(x) for x in _IPV4.findall(text)}
+    elif re.fullmatch(r"-?\d+(?:\.\d+)?", want):
+        found = {norm(x) for x in _NUMBER.findall(_IPV4.sub(" ", text))}
+    else:
+        found = {norm(text)}
+    return found == {want}
+
+
+def score(q: dict[str, Any], a: Answer, error: str | None = None) -> dict[str, Any]:
+    """Per-question score. ``correct`` is exact: full set match, right boolean, or right abstention.
+
+    A crash or a reply with no usable JSON is always wrong (never "correct by being empty"), and is
+    counted as an error / format error rather than as a hallucination."""
+    if error:
+        return {"correct": False, "f1": 0.0} if q["category"] != "unanswerable" else {"correct": False}
+    if not a.parse_ok:
+        base = {"correct": False, "format_error": True}
+        return base if q["category"] == "unanswerable" else {**base, "precision": 0.0, "recall": 0.0, "f1": 0.0}
     if q["category"] == "unanswerable":
         return {"correct": a.abstained, "hallucinated": not a.abstained}
     if a.abstained:
@@ -89,10 +116,19 @@ def score(q: dict[str, Any], a: Answer) -> dict[str, Any]:
         return {"correct": a.boolean is not None and a.boolean == expected_bool(q)}
     p, r, f1 = prf(q["expected"], a.entities)
     if q["answer_type"] in ("number", "text") and len(q["expected"]) == 1 and not a.entities:
-        # single-value answers sometimes come back only in text: accept an exact token match there
-        hit = norm(q["expected"][0]) in {norm(t) for t in re.findall(r"[\w./:-]+", a.text)}
-        p = r = f1 = 1.0 if hit else 0.0
+        p = r = f1 = 1.0 if _value_in_text(q["expected"][0], a.text) else 0.0
     return {"correct": f1 == 1.0, "precision": p, "recall": r, "f1": f1}
+
+
+def always_empty_baseline(questions: list[dict[str, Any]]) -> dict[str, float]:
+    """Accuracy of a system that answers every question with nothing (no entities, no boolean,
+    no abstention): the floor every real system must beat, per category."""
+    by_cat: dict[str, list[bool]] = defaultdict(list)
+    for q in questions:
+        ok = score(q, Answer())["correct"]
+        by_cat[q["category"]].append(ok)
+        by_cat["overall"].append(ok)
+    return {c: sum(v) / len(v) for c, v in by_cat.items()}
 
 
 # ---------------------------------------------------------------- running
@@ -130,7 +166,7 @@ def run(system: str, model: str = DEFAULT_MODEL, limit: int | None = None,
             "id": q["id"], "category": q["category"], "answer_type": q["answer_type"],
             "system": system, "model": model, "expected": q["expected"],
             "answer": a.model_dump(), "error": error, "latency_s": round(time.perf_counter() - t0, 3),
-            **sys_.llm.usage.as_dict(), **score(q, a),
+            **sys_.llm.usage.as_dict(), **score(q, a, error),
         }
         with out.open("a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -153,6 +189,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
             "llm_calls": statistics.fmean(r["calls"] for r in rs),
             "tokens": statistics.fmean(r["input_tokens"] + r["output_tokens"] for r in rs),
             "errors": sum(1 for r in rs if r.get("error")),
+            "format_errors": sum(1 for r in rs if r.get("format_error")),
             "hallucinated": sum(1 for r in rs if r.get("hallucinated")),
             "false_abstain": sum(1 for r in rs if r.get("false_abstain")),
         }
@@ -173,17 +210,19 @@ def report(runs_dir: Path = RUNS) -> str:
         return "no runs yet"
     (runs_dir / "summary.json").write_text(json.dumps(summaries, indent=2))
     names = list(summaries)
-    lines = ["| category | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
+    floor = always_empty_baseline(load_questions())
+    lines = ["| category | " + " | ".join(names) + " | always-empty floor |", "|---" * (len(names) + 2) + "|"]
     for cat in ["overall", *CATEGORIES]:
         cells = []
         for n in names:
             s = summaries[n].get(cat)
             cells.append("–" if not s else f"{s['accuracy']:.0%} ({s['n']})"
                          + (f", F1 {s['mean_f1']:.2f}" if s["mean_f1"] is not None else ""))
-        lines.append(f"| {cat} | " + " | ".join(cells) + " |")
+        lines.append(f"| {cat} | " + " | ".join(cells) + f" | {floor.get(cat, 0):.0%} |")
     lines += ["", "| cost | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for key, fmt in [("latency_p50", "{:.1f} s"), ("latency_p95", "{:.1f} s"), ("llm_calls", "{:.1f}"),
-                     ("tokens", "{:.0f}"), ("hallucinated", "{}"), ("false_abstain", "{}"), ("errors", "{}")]:
+                     ("tokens", "{:.0f}"), ("hallucinated", "{}"), ("false_abstain", "{}"), ("errors", "{}"),
+                     ("format_errors", "{}")]:
         lines.append(f"| {key} | " + " | ".join(fmt.format(summaries[n]["overall"][key]) for n in names) + " |")
     return "\n".join(lines)
 

@@ -20,18 +20,16 @@ from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 
 from netkg import tools as T
-from netkg.copilot import ANSWER_FORMAT, LLM, Answer, parse_answer
+from netkg.copilot import ANSWER_FORMAT, DOMAIN_NOTES, LLM, Answer, parse_answer
 from netkg.graph import SCHEMA_TEXT
 
 MAX_RESULT_CHARS = 5000
 
 SYSTEM_PROMPT = f"""\
-You are a network operations copilot for one real network (6 OSPF routers, 6 hosts). You answer ONLY from
+You are a network operations copilot for one real network. You answer ONLY from
 tool results. Never guess and never use outside knowledge about this network.
 
-Network model: routers branch, core1, core2, dc, guest, hq; hosts hang off a gateway router. OSPF
-cost 10 per link, so equal-length routes are ECMP (all of them are used). Hosts protect themselves
-with iptables rules (first match wins, default DROP).
+{DOMAIN_NOTES}
 
 Which tool to use
 - lookup(entity): properties/neighbours/services/firewall rules of a router, host, interface or zone.
@@ -40,7 +38,7 @@ Which tool to use
 - who_can_reach(dst, service) / what_can_reach_from(src): lists of allowed flows.
 - blast_radius(fail_nodes, fail_links, scope): what breaks when routers/links fail. scope="service" for
   TCP service flows, "icmp" for ping connectivity, "business" for business services (ids), "all".
-  Several failures at once go in ONE call. Link failures: "core1:eth4 <-> dc:eth1" or "core1-dc".
+  Several failures at once go in ONE call. Link failures: "devA:ifA <-> devB:ifB" or "routerA-routerB".
 - correlate_alarms(): root cause for alarms. Call it with no arguments when the question lists alarms (they
   are extracted for you); the answer is its "best" element list. Links are written 'devA:ifA <-> devB:ifB'.
 - cypher(query): read-only Cypher for anything else (counts, policies, zones). Schema below.
@@ -105,10 +103,9 @@ class ToolAgent:
             msg = self.llm.invoke(state["messages"], model=self.bound)
         return {"messages": [msg], "steps": steps + 1}
 
-    @staticmethod
-    def _route(state: State) -> str:
+    def _route(self, state: State) -> str:
         last = state["messages"][-1]
-        return "tools" if getattr(last, "tool_calls", None) and state["steps"] <= 8 + 1 else "end"
+        return "tools" if getattr(last, "tool_calls", None) and state["steps"] <= self.max_steps else "end"
 
     def _tools(self, state: State) -> dict[str, Any]:
         last: AIMessage = state["messages"][-1]  # type: ignore[assignment]

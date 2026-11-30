@@ -23,68 +23,58 @@ from __future__ import annotations
 import json
 import re
 import sys
-from itertools import islice
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from neo4j import Driver
 from neo4j.exceptions import Neo4jError
 
-from netkg.copilot import ANSWER_FORMAT, LLM, Answer, parse_answer
+from netkg.copilot import ANSWER_FORMAT, DOMAIN_NOTES, LLM, Answer, parse_answer
 from netkg.graph import EXAMPLE_QUERIES, SCHEMA_TEXT, get_driver
+from netkg.readonly import ROW_LIMIT, check_read_only, run_read_only
 
-QUERY_TIMEOUT_S = 15.0
-ROW_LIMIT = 200
-
-FORBIDDEN = {"CREATE", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "FOREACH", "LOAD", "CALL",
-             "GRANT", "DENY", "REVOKE", "ALTER", "RENAME", "START", "STOP", "TERMINATE"}
+__all__ = ["Text2Cypher", "answer", "check_read_only", "extract_cypher", "run_read_only"]
 
 EXTRA_EXAMPLES: list[tuple[str, str]] = [
-    ("Which routers are on every forward path of the flow 'guest-pc -> web1 tcp/443'?",
-     ("MATCH (f:Flow {id: 'guest-pc -> web1 tcp/443'})-[v:VIA]->(r:Router) "
-     "WITH f, r, count(DISTINCT v.path) AS np WHERE np = f.n_paths RETURN r.name AS router ORDER BY router")),
-    ("What breaks if router core2 fails? (allowed flows whose every path passes through core2)",
-     ("MATCH (f:Flow {allowed: true})-[v:VIA]->(:Router {name: 'core2'}) "
-     "WITH f, count(DISTINCT v.path) AS np WHERE np = f.n_paths RETURN f.id AS flow ORDER BY flow")),
-    ("Which links connect two routers?",
-     ("MATCH (a:Interface)-[:CONNECTED_TO]-(b:Interface) WHERE a.id < b.id AND a.kind = 'p2p' "
-     "RETURN a.id + ' <-> ' + b.id AS link ORDER BY link")),
-    ("How many firewall rules does db1 have?",
-     "MATCH (:Host {name: 'db1'})-[:PROTECTED_BY]->(r:FirewallRule {kind: 'rule'}) RETURN count(r) AS n"),
-    ("Is the flow 'hq-pc -> db1 icmp' allowed?",
-     "MATCH (f:Flow {id: 'hq-pc -> db1 icmp'}) RETURN f.allowed AS allowed"),
-    ("Alarms are on interfaces core1:eth2 and dc:eth1. Which router do they share?",
-     ("MATCH (i:Interface)<-[:HAS_INTERFACE]-(r:Router) WHERE i.id IN ['core1:eth2', 'dc:eth1'] "
-     "OPTIONAL MATCH (i)-[:CONNECTED_TO]-(:Interface)<-[:HAS_INTERFACE]-(n:Router) "
-     "RETURN i.id AS interface, r.name AS owner, collect(DISTINCT n.name) AS neighbours")),
+    ("Which routers are on every forward path of the flow $flow?",
+     ("MATCH (f:Flow {id: $flow})-[v:VIA]->(r:Router) "
+      "WITH f, r, count(DISTINCT v.path) AS np WHERE np = f.n_paths RETURN r.name AS router ORDER BY router")),
+    ("Which allowed flows lose connectivity if router $router fails? (every path passes through it)",
+     ("MATCH (f:Flow {allowed: true})-[v:VIA]->(:Router {name: $router}) "
+      "WITH f, count(DISTINCT v.path) AS np WHERE np = f.n_paths RETURN f.id AS flow ORDER BY flow")),
+    ("Which interfaces does router $router have?",
+     "MATCH (:Router {name: $router})-[:HAS_INTERFACE]->(i:Interface) RETURN i.id AS interface ORDER BY interface"),
+    ("How many firewall rules does host $host have?",
+     "MATCH (:Host {name: $host})-[:PROTECTED_BY]->(r:FirewallRule {kind: 'rule'}) RETURN count(r) AS n"),
+    ("Is the flow $flow allowed?",
+     "MATCH (f:Flow {id: $flow}) RETURN f.allowed AS allowed"),
+    ("Alarms are on the interfaces in $interfaces. Which routers own them, and which routers face them?",
+     ("MATCH (i:Interface)<-[:HAS_INTERFACE]-(r:Router) WHERE i.id IN $interfaces "
+      "OPTIONAL MATCH (i)-[:CONNECTED_TO]-(:Interface)<-[:HAS_INTERFACE]-(n:Router) "
+      "RETURN i.id AS interface, r.name AS owner, collect(DISTINCT n.name) AS neighbours")),
 ]
+# Values that make every extra example return rows (tests only; the prompt shows the $parameters).
+EXTRA_BINDINGS: dict[str, Any] = {"interfaces": ["core1:eth2", "dc:eth1"]}
 
 GUIDANCE = """\
-Rules
+How to answer
+- In the examples, $name stands for a value: write the actual value from the question in your query
+  (never leave a $parameter in it).
 - Output exactly ONE read-only Cypher query in a ```cypher code block. Never write (no CREATE, MERGE,
   DELETE, SET, REMOVE, DROP, LOAD CSV, CALL). Use RETURN with readable aliases and ORDER BY.
-- Use only labels, relationship types and properties in the schema. Names are lower case
-  ('core1', 'hq-pc', 'db1'). Flow ids look like 'hq-pc -> web1 tcp/443'; services are 'tcp/443', 'icmp'.
-- Return canonical strings the answer needs: host/router names, flow ids, interface ids 'dev:if',
-  a link as 'devA:ifA <-> devB:ifB' (ends sorted), bare IPs (no /mask) for addresses.
-- Hypothetical failures (a router or link goes down): the graph is a snapshot with no simulation.
-  Approximate: flows that lose connectivity are those whose every path uses the failed router
-  (see the every-path rule), also restrict to allowed: true. A host whose only gateway is the failed
-  router is cut off.
-- Alarm root cause: find the router or link that explains all the alarmed elements (common
-  neighbour or shared link) and return it.
-- If the question cannot be answered from this graph at all (e.g. CPU load, bandwidth, vendors,
-  future events), reply with the single line: UNANSWERABLE: <reason>"""
+- Use only labels, relationship types and properties in the schema.
+- Return the strings the answer needs: names, flow ids, interface ids 'dev:if', a link as
+  'devA:ifA <-> devB:ifB' (ends sorted), bare IPs (no /mask).
+- The graph is a snapshot with no failure simulation. For "what breaks if X fails" approximate with
+  the every-path rule: flows whose VIA paths all pass through X. It ignores reroutes, so be explicit.
+- Alarm root cause: query the topology for the router or link that explains all alarmed elements.
+- If the question cannot be answered from this graph at all, reply with the single line:
+  UNANSWERABLE: <reason>"""
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 _FENCE = re.compile(r"```(?:cypher|neo4j|cql)?[ \t]*\n?(.*?)```", re.DOTALL | re.IGNORECASE)
 _UNANSWERABLE = re.compile(r"^\s*UNANSWERABLE\b[:\s-]*(.*)", re.IGNORECASE | re.DOTALL)
-_STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`")
-_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
-_SUBQUERY = re.compile(r"\bCALL\s*(?:\([^)]*\))?\s*\{", re.IGNORECASE)
-_PROPERTY = re.compile(r"\.\s*[A-Za-z_]\w*")
-_STARTS = ("MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN", "CALL", "CREATE", "MERGE", "DELETE", "DETACH",
-           "SET", "REMOVE", "DROP", "LOAD", "USE", "EXPLAIN", "PROFILE")
+_STARTS = ("MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN", "CALL", "USE", "EXPLAIN", "PROFILE")
 
 
 def extract_cypher(text: str) -> str:
@@ -102,59 +92,11 @@ def extract_cypher(text: str) -> str:
     return text.strip().rstrip(";").strip()
 
 
-def check_read_only(cypher: str) -> str | None:
-    """None if the query is a single read-only statement, else the reason it is refused."""
-    if not cypher.strip():
-        return "empty query"
-    code = _COMMENT.sub(" ", cypher)
-    code = _STRING.sub("''", code)          # literals and `quoted identifiers` cannot hold clauses
-    code = _PROPERTY.sub(" ", code)          # n.created / n.set are property names, not clauses
-    code = _SUBQUERY.sub(" ", code)          # CALL { ... } / CALL (x) { ... } is a read subquery
-    if ";" in code.strip().rstrip(";"):
-        return "multiple statements are not allowed"
-    for word in re.findall(r"[A-Za-z_]\w*", code):
-        if word.upper() in FORBIDDEN:
-            return f"forbidden clause {word.upper()}: only read-only queries are allowed"
-    if not re.search(r"\bRETURN\b", code, re.IGNORECASE):
-        return "query has no RETURN"
-    return None
-
-
-def _plain(v: Any) -> Any:
-    if hasattr(v, "items") and hasattr(v, "labels"):       # Node
-        return {"labels": sorted(v.labels), **dict(v.items())}
-    if hasattr(v, "items") and hasattr(v, "type"):         # Relationship
-        return {"type": v.type, **dict(v.items())}
-    if isinstance(v, dict):
-        return {k: _plain(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_plain(x) for x in v]
-    if v is None or isinstance(v, (bool, int, float, str)):
-        return v
-    return str(v)
-
-
-def run_read_only(driver: Driver, cypher: str, timeout: float = QUERY_TIMEOUT_S,
-                  limit: int = ROW_LIMIT) -> list[dict[str, Any]]:
-    """Guard, then run in a read transaction with a timeout and at most ``limit`` rows.
-
-    Raises ``PermissionError`` for a refused query and ``Neo4jError`` for server-side errors."""
-    reason = check_read_only(cypher)
-    if reason:
-        raise PermissionError(reason)
-
-    def work(tx: Any) -> list[dict[str, Any]]:
-        return [{k: _plain(v) for k, v in rec.items()} for rec in islice(tx.run(cypher, timeout=timeout), limit)]
-
-    with driver.session(default_access_mode="r") as session:
-        return session.execute_read(work)
-
-
 def _few_shot() -> str:
     return "\n".join(f"// {q}\n{c}\n" for q, c in [*EXAMPLE_QUERIES, *EXTRA_EXAMPLES])
 
 
-SYSTEM_PROMPT = f"{SCHEMA_TEXT}\nMore examples\n{_few_shot()}\n{GUIDANCE}"
+SYSTEM_PROMPT = f"{SCHEMA_TEXT}\n{DOMAIN_NOTES}\n\nMore examples\n{_few_shot()}\n{GUIDANCE}"
 
 
 class Text2Cypher:
@@ -215,7 +157,7 @@ class Text2Cypher:
         cypher, rows, retries, unanswerable = self.generate(question, scenario)
         self.last = {"cypher": cypher, "rows": rows, "retries": retries}
         if unanswerable is not None:
-            return Answer(text=f"Cannot be answered from the graph: {unanswerable}", abstained=True)
+            return Answer(text=f"Cannot be answered from the graph: {unanswerable}", abstained=True, parse_ok=True)
         cites = [f"cypher:{cypher}"] if cypher else []
         shown = json.dumps(rows[:ROW_LIMIT], default=str)[:12000]
         prompt = (f"Question: {question}\n\nCypher query run on the network graph:\n{cypher}\n\n"
@@ -235,6 +177,7 @@ def answer(question: str, scenario: dict[str, Any] | None = None) -> Answer:
     global _default
     if _default is None:
         _default = Text2Cypher()
+    _default.llm.reset()
     return _default.answer(question, scenario)
 
 

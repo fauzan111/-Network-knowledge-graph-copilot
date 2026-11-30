@@ -23,7 +23,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import OllamaEmbeddings
 from neo4j import Driver
 
-from netkg.copilot import ANSWER_FORMAT, EMBED_MODEL, LLM, OLLAMA_URL, Answer, parse_answer
+from netkg.copilot import ANSWER_FORMAT, DOMAIN_NOTES, EMBED_MODEL, LLM, OLLAMA_URL, Answer, parse_answer
 from netkg.graph import FACTS_PATH, REPO_ROOT, get_driver, load_facts
 
 RUNBOOK_DIR = REPO_ROOT / "runbooks"
@@ -155,6 +155,10 @@ def chunk_yaml_top(prefix: str, header: str, text: str) -> list[Chunk]:
                 items.append([])
             items[-1].append(ln)
         blocks += ["\n".join([key] + it) for it in items]
+    # drop file-header comments and trivial one-line blocks (e.g. ``name: acme``)
+    blocks = ["\n".join(ln for ln in b.splitlines() if not ln.lstrip().startswith("#")).strip()
+              for b in blocks]
+    blocks = [b for b in blocks if len(b.splitlines()) > 1]
     return _make(prefix, "config", header, _pack(blocks))
 
 
@@ -217,7 +221,7 @@ def _host_sheets(f: dict[str, Any]) -> list[Chunk]:
         lines = [intro]
         bs = [b for b in f["business_services"] if n in (b["src"], b["dst"])]
         for b in bs:
-            lines.append(f"Business service '{b['name']}': {b['src']} -> {b['dst']} {b['ports']}.")
+            lines.append(f"Business service {b['id']} ('{b['name']}'): {b['src']} -> {b['dst']} {b['ports']}.")
         out += _make(f"facts:host:{n}#summary", "facts", f"Fact sheet, host {n}", _pack(lines))
         rules = sorted((r for r in f["firewall_rules"] if r["host"] == n), key=lambda r: r["index"])
         if rules:
@@ -228,8 +232,11 @@ def _host_sheets(f: dict[str, Any]) -> list[Chunk]:
 
 
 def _policy_sheets(f: dict[str, Any]) -> list[Chunk]:
+    rows = [f"Business service {b['id']}: name '{b['name']}', source {b['src']}, destination {b['dst']}, "
+            f"ports {b['ports']}" for b in f["business_services"]]
+    out = _make("facts:business-services#all", "facts", "Fact sheet, business services", _pack(rows))
     rows = [f"Zone {z['name']}: {z['cidr']}" for z in f["zones"]]
-    out = _make("facts:zones#all", "facts", "Fact sheet, address zones", _pack(rows))
+    out += _make("facts:zones#all", "facts", "Fact sheet, address zones", _pack(rows))
     rows = [f"Policy {p['id']} ({p['kind']}): {p['description']} from {p['from']} to {p['to']} "
             f"ports {p['ports']}" for p in f["policies"]]
     out += _make("facts:policies#all", "facts", "Fact sheet, policies", _pack(rows))
@@ -314,8 +321,11 @@ def build_index(driver: Driver, chunks: list[Chunk] | None = None, emb: OllamaEm
 
 
 def retrieve(driver: Driver, question: str, k: int = 8, emb: OllamaEmbeddings | None = None,
-             ) -> list[dict[str, Any]]:
+             llm: LLM | None = None) -> list[dict[str, Any]]:
+    t0 = time.perf_counter()
     vec = (emb or embedder()).embed_query(question)
+    if llm is not None:
+        llm.record_embed(time.perf_counter() - t0)
     recs, _, _ = driver.execute_query(
         "CALL db.index.vector.queryNodes($index, $k, $vec) YIELD node, score "
         "RETURN node.id AS id, node.source AS source, node.text AS text, score ORDER BY score DESC",
@@ -337,7 +347,7 @@ Examples of the output format (generic, unrelated to this network):
 Q: Which hosts are in zone lab? -> {"entities": ["pc1", "pc2"], "boolean": null, "text": "pc1 and pc2.", "abstained": false}
 Q: Is tcp/22 on srv1 open from pc1? -> {"entities": [], "boolean": true, "text": "Rule 2 accepts it.", "abstained": false}
 
-""" + ANSWER_FORMAT
+""" + DOMAIN_NOTES + "\n\n" + ANSWER_FORMAT
 
 
 class TextRAG:
@@ -357,7 +367,7 @@ class TextRAG:
 
     def retrieve(self, question: str) -> list[dict[str, Any]]:
         self._emb = self._emb or embedder()
-        return retrieve(self.driver, question, self.k, self._emb)
+        return retrieve(self.driver, question, self.k, self._emb, self.llm)
 
     def answer(self, question: str, scenario: dict[str, Any] | None = None) -> Answer:
         # The scenario is already written into the question text; only the question is used.
@@ -378,6 +388,7 @@ def answer(question: str, scenario: dict[str, Any] | None = None) -> Answer:
     global _default
     if _default is None:
         _default = TextRAG()
+    _default.llm.reset()
     return _default.answer(question, scenario)
 
 

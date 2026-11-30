@@ -30,20 +30,6 @@ def test_parse_alarms():
     ]
 
 
-@pytest.mark.parametrize("query", [
-    "MATCH (n) DETACH DELETE n", "CREATE (:Router {name:'x'})", "MATCH (n) SET n.x = 1 RETURN n",
-    "MERGE (r:Router {name:'a'}) RETURN r", "MATCH (n) REMOVE n.name RETURN n", "CALL db.labels()",
-    "LOAD CSV FROM 'file:///x' AS r RETURN r", "MATCH (n) RETURN n; MATCH (m) RETURN m",
-])
-def test_cypher_guard_refuses_writes(query):
-    with pytest.raises(T.ToolError):
-        T.check_read_only(query)
-
-
-def test_cypher_guard_ignores_keywords_in_strings():
-    T.check_read_only("MATCH (f:FirewallRule) WHERE f.line CONTAINS 'SET' RETURN f.id LIMIT 3")
-
-
 def test_run_tool_reports_errors():
     assert "error" in T.run_tool("nope", {})
     assert "error" in T.run_tool("paths", {"src": "hq-pc"})  # missing arg
@@ -115,6 +101,8 @@ class TestLive:
         assert [x["n"] for x in r["rows"]] == ["branch", "core1", "core2", "dc", "guest", "hq"]
         with pytest.raises(T.ToolError):
             T.cypher("MATCH (n) DETACH DELETE n")
+        with pytest.raises(T.ToolError):
+            T.cypher("MATCH (n) RETURN '//' AS x, n SET n.x = 1")
 
     def test_reachability_decided_by_rule(self, _):
         r = T.reachability("hq-pc", "web1", "tcp/443")

@@ -23,13 +23,9 @@ import networkx as nx
 from pydantic import BaseModel, Field, ValidationError
 
 from netkg.graph import get_driver
+from netkg.readonly import run_read_only
 
 MAX_ROWS = 50
-_WRITE_WORDS = re.compile(
-    r"\b(create|merge|delete|detach|set|remove|drop|foreach|load|call|apoc|grant|deny|revoke|alter|"
-    r"start|stop|terminate|use)\b", re.IGNORECASE)
-_STRINGS = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`")
-_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 _ALIASES = {"ssh": "tcp/22", "http": "tcp/80", "https": "tcp/443", "postgres": "tcp/5432",
             "postgresql": "tcp/5432", "ping": "icmp"}
 
@@ -261,7 +257,7 @@ def _eval_flow(m: NetworkModel, src: str, dst: str, service: str) -> dict[str, A
 # Tool argument models
 # --------------------------------------------------------------------------------------------
 class LookupArgs(BaseModel):
-    entity: str = Field(description="router, host, interface ('dc:eth1'), zone or service name")
+    entity: str = Field(description="router, host, interface ('device:ifname'), zone or service name")
 
 
 class CypherArgs(BaseModel):
@@ -269,8 +265,8 @@ class CypherArgs(BaseModel):
 
 
 class PathsArgs(BaseModel):
-    src: str = Field(description="source host, e.g. 'hq-pc' (a router name is also accepted)")
-    dst: str = Field(description="destination host, e.g. 'db1'")
+    src: str = Field(description="source host name (a router name is also accepted)")
+    dst: str = Field(description="destination host name")
 
 
 class ReachArgs(BaseModel):
@@ -290,9 +286,9 @@ class FromArgs(BaseModel):
 
 
 class BlastArgs(BaseModel):
-    fail_nodes: list[str] = Field(default_factory=list, description="routers that fail, e.g. ['core1']")
+    fail_nodes: list[str] = Field(default_factory=list, description="router names that fail")
     fail_links: list[str] = Field(default_factory=list,
-                                  description="links that fail: 'core1:eth4 <-> dc:eth1' or 'core1-dc'")
+                                  description="links that fail: 'devA:ifA <-> devB:ifB' or 'routerA-routerB'")
     scope: Literal["service", "icmp", "business", "all"] = Field(
         default="service", description="service = TCP flows to ports the destination listens on; icmp = ping "
         "connectivity; business = business services; all = every flow")
@@ -311,7 +307,7 @@ class CorrelateArgs(BaseModel):
 
 
 class ParseArgs(BaseModel):
-    text: str = Field(description="text containing lines like '<ts> interface-down on core1:eth3'")
+    text: str = Field(description="text containing lines like '<ts> interface-down on <device>:<if>'")
 
 
 # --------------------------------------------------------------------------------------------
@@ -363,36 +359,17 @@ def lookup(entity: str) -> dict[str, Any]:
                     f"hosts {sorted(m.hosts)}; zones {sorted(m.zones)}")
 
 
-def _strip(q: str) -> str:
-    return _STRINGS.sub("''", _COMMENTS.sub(" ", q))
-
-
-def check_read_only(query: str) -> None:
-    q = _strip(query)
-    if ";" in q.strip().rstrip(";"):
-        raise ToolError("only one Cypher statement is allowed")
-    hit = _WRITE_WORDS.search(q)
-    if hit:
-        raise ToolError(f"read-only Cypher only: the keyword {hit.group(0).upper()!r} is not allowed")
-    if not re.search(r"\b(match|return|with|unwind|optional)\b", q, re.IGNORECASE):
-        raise ToolError("query must be a MATCH ... RETURN statement")
-
-
 def cypher(query: str) -> dict[str, Any]:
-    """Run guarded read-only Cypher in a read transaction; at most 50 rows."""
-    check_read_only(query)
-    with get_driver() as drv, drv.session(default_access_mode="READ") as s:
-        try:
-            def work(tx):
-                res = tx.run(query.strip().rstrip(";"))
-                rows = [dict(r) for r in itertools.islice(res, MAX_ROWS + 1)]
-                return res.keys(), rows
-            keys, rows = s.execute_read(work)
-        except Exception as exc:
-            raise ToolError(f"Cypher error: {str(exc)[:400]}") from exc
-    truncated = len(rows) > MAX_ROWS
-    return {"columns": list(keys), "rows": _jsonable(rows[:MAX_ROWS]), "n_rows": min(len(rows), MAX_ROWS),
-            "truncated": truncated}
+    """Run guarded read-only Cypher (shared guard, read transaction, server-side timeout); max 50 rows."""
+    try:
+        with get_driver() as drv:
+            rows = run_read_only(drv, query, limit=MAX_ROWS + 1)
+    except PermissionError as exc:
+        raise ToolError(f"read-only Cypher only: {exc}") from exc
+    except Exception as exc:
+        raise ToolError(f"Cypher error: {str(exc)[:400]}") from exc
+    return {"columns": list(rows[0]) if rows else [], "rows": _jsonable(rows[:MAX_ROWS]),
+            "n_rows": min(len(rows), MAX_ROWS), "truncated": len(rows) > MAX_ROWS}
 
 
 def _jsonable(x: Any) -> Any:
@@ -638,7 +615,7 @@ TOOL_SPECS: dict[str, tuple[type[BaseModel], Callable[..., dict[str, Any]], str]
                          "links (or host) that explain a set of alarms, ranked best-first. Pass the alarms "
                          "or the raw alarm text; with no arguments it uses the alarms found in the question.")),
     "parse_alarms": (ParseArgs, parse_alarms_tool,
-                     "Extract alarm records from text lines like '<ts> interface-down on core1:eth3'."),
+                     "Extract alarm records from text lines like '<ts> interface-down on <device>:<if>'."),
 }
 
 
