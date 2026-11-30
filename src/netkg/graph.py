@@ -57,6 +57,9 @@ Graph schema (Neo4j, Cypher). Names are unique per label.
 Nodes
   (:Router {name, loopback, router_id})
   (:Host {name, address, gateway, zone, firewall})
+      zone = the host's most specific zone only. Zones nest (e.g. web and db are inside datacenter,
+      everything is inside internal): to find the hosts in a zone, go through
+      HAS_INTERFACE/IN_SUBNET/PART_OF, not Host.zone
   (:Interface {id: "device:if", name, device, address, kind: p2p|lan|loopback|host, zone, ospf_cost, ospf_passive})
   (:Subnet {cidr})  (:Zone {name, cidr})  (:Service {id: "host:proto/port", proto, port})
   (:FirewallRule {id: "host#index", host, index, kind: rule|policy, action: ACCEPT|DROP, src, dst, proto, dport, sport, line})
@@ -85,6 +88,11 @@ Relationships
       "any" path if a VIA to it exists; it is on "every" path if its VIA `path` values cover all the
       flow's paths: count(DISTINCT v.path) = max over the flow's VIA of path + 1.
   (Alarm)-[:ON]->(Router|Interface|Host)
+
+Names in this network (use them exactly)
+  routers: branch, core1, core2, dc, guest, hq
+  hosts: branch-pc, db1, guest-pc, hq-pc, mgmt-pc, web1
+  zones: branch-users, datacenter, db, guest-wifi, hq-users, internal, mgmt, web
 
 Example questions and Cypher
 """ + "\n".join(f"  // {q}\n  {c}\n" for q, c in EXAMPLE_QUERIES)
