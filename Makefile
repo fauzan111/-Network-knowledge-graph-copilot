@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 export PATH := /Applications/Docker.app/Contents/Resources/bin:$(PATH)
 
-.PHONY: setup models up down test lint eval report
+.PHONY: setup models up down test lint eval report app
 
 setup:   ## environment (installs project 4 as an editable dependency)
 	uv venv --python 3.12 && uv pip install -e ".[app,dev]"
@@ -29,3 +29,6 @@ eval:    ## benchmark one system (resumable): make eval SYSTEM=text_rag MODEL=ge
 
 report:
 	$(PY) -m netkg.evaluate report
+
+app:     ## Streamlit UI
+	$(PY) -m streamlit run streamlit_app.py
