@@ -133,5 +133,6 @@ docs/eval/    per-question results and summary
 
 ## Status
 
-M0–M4 done for `qwen3.5:9b`. Next: the same benchmark with `gemma4:12b`, then a Streamlit copilot with
-live alarms from the project 4 lab (break a link, ask the copilot what happened).
+M0–M4 done with `qwen3.5:9b`. Next: a Streamlit copilot with live alarms from the project 4 lab (break a
+link, ask the copilot what happened). Future work: the same benchmark with a second local model
+(`make eval SYSTEM=agent MODEL=<model>`); the evaluator, reports and README table already support it.
