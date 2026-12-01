@@ -4,6 +4,12 @@ An operations copilot that answers questions about a real network, such as *"Wha
 uplinks?"* or *"These alarms fired: what failed?"*. The network is stored as a **knowledge graph in
 Neo4j**. A **local LLM agent** answers by querying that graph and calling typed network tools.
 
+![demo: what-if question, live link failure, root cause found, network restored](docs/media/demo.gif)
+
+*A real run (`scripts/record_demo.py`) on a laptop. The tool agent answers a what-if question with the same
+5 business services Batfish computes. Then a link is broken in the live Containerlab network, the copilot
+names the failed link from the alarms, and the network is restored.*
+
 Every answer is scored against **ground truth computed by Batfish**, never by the copilot's own graph.
 The benchmark compares three ways of building the copilot on the same 146 questions, using the same
 local model (`qwen3.5:9b` through Ollama, no paid API):
@@ -77,6 +83,35 @@ question. The **always-empty floor** is the score of a system that answers every
 These are reported as measured. The tool gaps (failure-aware `paths`, no truncation of entity lists) are
 the planned v2 fixes; any re-run after them will be reported separately, not merged into these numbers.
 
+## The app and live incidents
+
+`make app` opens a Streamlit copilot with four tabs:
+
+| Tab | What it does |
+|---|---|
+| **Ask the copilot** | pick a system, ask a question; shows the answer, the entities, and the tool trace, Cypher query or retrieved documents behind it, with latency and tokens |
+| **Live incident** | breaks something in the running project 4 lab, collects the alarms it raises, asks the agent for the root cause, compares it with what was injected, and restores the network |
+| **Benchmark results** | the table above as a chart, and a browser for every question's answer from every system |
+| **Network** | the topology, zones, business services and policies, and graph counts from Neo4j |
+
+[`netkg.live`](src/netkg/live.py) injects three kinds of fault into the Containerlab network: a router
+goes silent (interfaces down, FRR stopped), a router-router link goes down, or a host firewall blocks a
+business service. It then collects real alarms by polling the routers: interface state, OSPF neighbours
+from FRR, and probes of every business service from its source host. A dead router raises nothing, as a
+real dead box would. Restoring brings back the exact baseline: interfaces, every OSPF adjacency Full, and
+every business service working. If the process dies mid-fault, a state file lets `restore_all()` finish
+the job.
+
+| Injected fault | Alarms collected | Root cause found (tools, no LLM) |
+|---|---|---|
+| router `core1` down | 8: interface-down and ospf-neighbor-down on its 4 neighbours | `core1` |
+| link `core1-dc` down | 4: both alarms on both ends | `core1:eth4 <-> dc:eth1` |
+| firewall on web1 blocks 443 | 1: service-probe-failed on web1 (HQ web access) | `web1` |
+
+The lab tests run six such cycles (inject, collect, correlate, restore, check against the baseline). With
+the LLM in the loop, the agent named the exact failed link in every live run so far
+(`core1-dc` and `core2-hq`, the one in the demo).
+
 ## How the benchmark is kept honest
 
 - **Ground truth from Batfish:** bidirectional traceroutes for every host pair and service, and forked
@@ -106,12 +141,16 @@ make setup models up            # venv, Ollama models, Neo4j
 .venv/bin/python -m netkg.facts                 # network + Batfish -> data/facts.json (committed)
 .venv/bin/python -m netkg.graph                 # facts -> Neo4j
 .venv/bin/python -m netkg.rag_text index        # embed documents for text RAG
-make test                                        # 152 tests
+make test                                        # 172 tests (lab and Batfish tests skip when those are down)
 
 .venv/bin/python -m netkg.agent "What breaks if core2 fails?"
+make app                                         # Streamlit copilot on http://localhost:8501
 make eval SYSTEM=agent                           # resumable; results in runs/
 make report
 ```
+
+For the Live incident tab, start the project 4 lab first (`make lab-up` there). To re-record the demo GIF:
+`uv pip install -e ".[demo]"`, then `.venv/bin/python scripts/record_demo.py` (drives the installed Chrome).
 
 Don't run the tests during an evaluation: the graph tests reload the database.
 
@@ -126,13 +165,26 @@ src/netkg/
   rag_text.py   text RAG                                text2cypher.py   text-to-Cypher
   tools.py      typed network tools                     agent.py         LangGraph tool agent
   evaluate.py   scoring and report
+  live.py       fault injection + alarm collection on the lab   app_helpers.py   app data and formatting
+streamlit_app.py   the copilot UI
+scripts/      record_demo.py (demo GIF from the real app)
 data/         facts.json, questions.jsonl
 runbooks/     8 operations runbooks (text RAG corpus)
-docs/eval/    per-question results and summary
+docs/         eval/ (per-question results and summary), media/demo.gif
 ```
 
-## Status
+## Limits and next steps
 
-M0–M4 done with `qwen3.5:9b`. Next: a Streamlit copilot with live alarms from the project 4 lab (break a
-link, ask the copilot what happened). Future work: the same benchmark with a second local model
-(`make eval SYSTEM=agent MODEL=<model>`); the evaluator, reports and README table already support it.
+- One small network (6 routers, 6 hosts) and one local 9B model. The point is the comparison between
+  approaches under identical conditions, not the absolute numbers.
+- v2 tool fixes from the error analysis: failure-aware `paths`, and no truncation of long entity lists.
+- A second local model (`make eval SYSTEM=agent MODEL=<model>`); the evaluator and report already support it.
+- Live alarms come from polling the lab. A production version would consume syslog / gNMI streams.
+
+## Related work
+
+- Microsoft GraphRAG (Edge et al., *From Local to Global: A Graph RAG Approach to Query-Focused
+  Summarization*, 2024), and Neo4j's text-to-Cypher work: graph-grounded retrieval for LLMs.
+- Batfish (Fogel et al., NSDI 2015): configuration analysis that provides the ground truth here.
+- IRTF NMRG, *Network Digital Twin: Concepts and Reference Architecture*: the graph plus the lab act as a
+  queryable twin of the network.
